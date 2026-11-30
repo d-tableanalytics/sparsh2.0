@@ -14,7 +14,7 @@
 import io
 from typing import Optional
 
-from fastapi import APIRouter, Body, Depends, Query
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 
 from app.controllers.auth_controller import get_current_user
@@ -212,6 +212,12 @@ async def idf_open_link(token: str, current_user: dict = Depends(get_current_use
     return await idf.open_link(current_user, token)
 
 
+@router.post("/submit-many")
+async def idf_submit_many(payload: dict = Body(...), current_user: dict = Depends(get_current_user)):
+    """The HOD's combined form: every department's feedback, checked first, then stored together."""
+    return await idf.submit_many(current_user, payload)
+
+
 @router.post("/submit")
 async def idf_submit(payload: dict = Body(...), current_user: dict = Depends(get_current_user)):
     return await idf.submit(current_user, payload)
@@ -231,6 +237,16 @@ async def idf_report(cycle_id: str, kind: str, company_id: Optional[str] = Query
     return StreamingResponse(io.BytesIO(data), media_type=media,
                              headers={"Content-Disposition": f'attachment; filename="{fname}"',
                                       "Cache-Control": "no-store"})
+
+
+@router.post("/import")
+async def idf_import(file: UploadFile = File(...), period: str = Form(...), apply: bool = Form(False),
+                     company_id: Optional[str] = Form(None), current_user: dict = Depends(get_current_user)):
+    """Dashboard ▸ Import a compiled feedback report as a month's results (preview first)."""
+    data = await file.read()
+    if len(data) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="The file is larger than 10 MB.")
+    return await reports.import_compiled(current_user, data, file.filename or "", period, apply, company_id or None)
 
 
 @router.get("/actions")

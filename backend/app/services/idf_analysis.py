@@ -386,7 +386,20 @@ async def list_actions(user: dict, company_id: Optional[str], filters: dict) -> 
                         o.pop(k, None)
                     o["read_only"] = True
                     from_us.append(o)
-    return {"actions": out, "summary": summary, "role": role, "people": people, "from_our_feedback": from_us}
+    # A cycle still collecting feedback: action plans come only when every form is in — say so.
+    open_cycle = None
+    ocid = q.get("company_id") if isinstance(q, dict) and q.get("company_id") else None
+    if not ocid:
+        from app.services.idf_service import user_company_id
+        ocid = await user_company_id(user)
+    if ocid:
+        oc = await get_collection("idf_cycles").find_one({"company_id": ocid, "status": "Open"})
+        if oc:
+            pairs = oc.get("pairs") or []
+            open_cycle = {"period": oc.get("period"), "total": len(pairs),
+                          "completed": sum(1 for p in pairs if p.get("status") == "Completed")}
+    return {"actions": out, "summary": summary, "role": role, "people": people, "from_our_feedback": from_us,
+            "open_cycle": open_cycle}
 
 
 async def update_action(user: dict, company_id: Optional[str], action_id: str, payload: dict) -> dict:

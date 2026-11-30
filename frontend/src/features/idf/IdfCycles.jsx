@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CalendarClock, RefreshCw, Play, X, Ban, Building2, Check, Plus, Trash2, Users, UserRound, AlertTriangle, PlusCircle, Lock, Repeat, CalendarRange, MessageSquareReply } from 'lucide-react';
 import { DashboardHero, HeroButton } from '../tpms/common/dashboardKit';
 import { useAuth } from '../../context/AuthContext';
@@ -299,6 +299,7 @@ const StartCycleDialog = ({ cid, cycle, pulse, onClose, onStarted, showError }) 
   const [deadline, setDeadline] = useState(plusDays(7));
   const [reviews, setReviews] = useState([]);   // [{ receiver, givers: Set }]
   const [busy, setBusy] = useState(false);
+  const sending = useRef(false);
 
   useEffect(() => {
     getIdfCycleOptions(cid).then(({ data }) => {
@@ -329,6 +330,9 @@ const StartCycleDialog = ({ cid, cycle, pulse, onClose, onStarted, showError }) 
   const lockedOf = (r) => new Set([...r.givers].filter((g) => isLocked(g, r.receiver)));
 
   const start = async () => {
+    // A double click lands before `busy` re-renders the button disabled — ignore the second one.
+    if (sending.current) return;
+    sending.current = true;
     setBusy(true);
     try {
       const body = {
@@ -341,6 +345,7 @@ const StartCycleDialog = ({ cid, cycle, pulse, onClose, onStarted, showError }) 
     } catch (e) {
       showError(e?.response?.data?.detail || (addMode ? 'Could not add the departments.' : 'Could not start the cycle.'));
     } finally {
+      sending.current = false;
       setBusy(false);
     }
   };

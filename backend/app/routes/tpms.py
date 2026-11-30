@@ -764,6 +764,11 @@ async def list_tpms_schedules(
         ev["forms_total"] = fs["total"]
         ev["forms_submitted"] = fs["submitted"]
         ev["forms_pending"] = [p["name"] for p in fs["pending"]][:10]
+
+    # Inter-Departmental Feedback form activities and its meetings show here (read-only), not
+    # on the main Calendar.
+    from app.services.idf_calendar import calendar_items as idf_calendar_items
+    events += await idf_calendar_items(current_user, year, month, company_id, activity, status)
     events.sort(key=lambda x: (x["date"], x["time"]))
     return {"events": events}
 

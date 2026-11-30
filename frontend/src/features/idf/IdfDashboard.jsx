@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  ShieldCheck, RefreshCw, Download, FileSpreadsheet, FileText, AlertTriangle, ChevronDown, TrendingUp, TrendingDown,
+  ShieldCheck, RefreshCw, Download, Upload, FileSpreadsheet, FileText, AlertTriangle, ChevronDown, TrendingUp, TrendingDown,
   CheckCircle2, CircleDot, BellRing, ArrowRight, ThumbsUp, Wrench, MessageSquare,
   Compass, ShieldHalf, MessageSquareReply, Megaphone, CalendarCheck,
 } from 'lucide-react';
@@ -10,6 +10,7 @@ import { useNotification } from '../../context/NotificationContext';
 import { getIdfDashboard, downloadIdfReport } from '../../services/idfApi';
 import { BAND_STYLE, CARD, FIELD, bandOf, monthLabel, pctText, saveBlob, isStaffAdmin } from './idfKit';
 import { CompanyPicker } from './IdfBits';
+import IdfImportDialog from './IdfImport';
 
 /* ─────────────────────────────────────────────────────────────
    Inter-Departmental Feedback ▸ Management Dashboard (client document §9) — ONE SCREEN.
@@ -137,6 +138,7 @@ const IdfDashboard = () => {
   const [left, setLeft] = useState('departments');
   const [right, setRight] = useState('attention');
   const [commentDept, setCommentDept] = useState('');
+  const [importing, setImporting] = useState(false);   // Import a feedback report dialog
 
   const load = useCallback(async () => {
     if (staff && !companyId) return;          // a Sparsh Admin picks the company first
@@ -202,6 +204,16 @@ const IdfDashboard = () => {
             <option key={c.id} value={c.id}>{monthLabel(c.period)} — {c.status}{c.source === 'import' ? ' (imported)' : ''}{c.cycle_type === 'pulse' ? ' (pulse)' : ''}</option>
           ))}
         </select>
+      )}
+      {(!staff || companyId) && (
+        <button type="button" onClick={() => setImporting(true)} title="Import a feedback report for a month"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[var(--accent-indigo)] text-[var(--accent-indigo)] text-[12.5px] font-black hover:bg-[var(--accent-indigo-bg)]">
+          <Upload size={13} /> Import
+        </button>
+      )}
+      {importing && (
+        <IdfImportDialog companyId={cid} onClose={() => setImporting(false)}
+          onDone={(id) => { setImporting(false); if (id === cycleId) load(); else setCycleId(id); }} />
       )}
       <button type="button" onClick={load} title="Refresh" aria-label="Refresh"
         className="p-2 rounded-lg border border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--accent-indigo)] hover:bg-[var(--accent-indigo-bg)]">

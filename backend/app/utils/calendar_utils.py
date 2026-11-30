@@ -14,17 +14,22 @@ CALENDAR_COLLECTIONS = [
 # `$ne` also matches documents with no `kind` field at all, which is every ordinary session,
 # so this narrows nothing except TPMS.
 TPMS_EVENT_KIND = "tpms_activity"
-EXCLUDE_TPMS = {"kind": {"$ne": TPMS_EVENT_KIND}}
+# Inter-Departmental Feedback form activities and its meetings also live on the TPMS Calendar
+# (services/idf_calendar.py), so the session side leaves them out too.
+IDF_EVENT_KINDS = ("idf_feedback", "idf_results_meeting", "idf_action_meeting")
+TPMS_CALENDAR_KINDS = [TPMS_EVENT_KIND, *IDF_EVENT_KINDS]
+EXCLUDE_TPMS = {"kind": {"$nin": TPMS_CALENDAR_KINDS}}
 
 
 def exclude_tpms(query: dict) -> dict:
-    """Return `query` with TPMS activities filtered out.
+    """Return `query` with TPMS activities (and the IDF items shown on the TPMS Calendar)
+    filtered out. `$nin` still matches documents with no `kind` — every ordinary session.
 
     Kept as a helper so session-side callers cannot forget the clause, and so the rule lives
     in one place if the discriminator ever changes.
     """
     merged = dict(query or {})
-    merged["kind"] = {"$ne": TPMS_EVENT_KIND}
+    merged["kind"] = {"$nin": TPMS_CALENDAR_KINDS}
     return merged
 
 async def find_user_by_id(user_id: str):

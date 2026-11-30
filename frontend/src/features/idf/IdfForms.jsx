@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { MessagesSquare, RefreshCw, Lock, CheckCircle2, X, ExternalLink, Copy } from 'lucide-react';
 import { DashboardHero, HeroButton } from '../tpms/common/dashboardKit';
+import { useNavigate } from 'react-router-dom';
 import { useNotification } from '../../context/NotificationContext';
 import { getMyIdfForms } from '../../services/idfApi';
 import { CARD, day, dayTime, monthLabel } from './idfKit';
@@ -15,6 +16,7 @@ import IdfYouSaid from './IdfYouSaid';
 
 const IdfForms = () => {
   const { showSuccess, showError } = useNotification();
+  const navigate = useNavigate();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -60,10 +62,19 @@ const IdfForms = () => {
       </div>
 
       <div className={`${CARD} overflow-hidden`}>
-        <div className="px-4 py-3 border-b border-[var(--border)] text-[13px] font-bold text-[var(--text-main)]">
-          {loading ? 'Loading…' : !cycle ? 'No feedback cycle is open right now'
-            : forms.length ? (pending ? `${pending} of ${forms.length} still to submit` : `All ${forms.length} submitted — thank you`)
-              : 'No forms for you in this cycle'}
+        <div className="flex flex-wrap items-center gap-3 px-4 py-3 border-b border-[var(--border)]">
+          <span className="flex-1 text-[13px] font-bold text-[var(--text-main)]">
+            {loading ? 'Loading…' : !cycle ? 'No feedback cycle is open right now'
+              : forms.length ? (pending ? `${pending} of ${forms.length} still to submit` : `All ${forms.length} submitted — thank you`)
+                : 'No forms for you in this cycle'}
+          </span>
+          {/* ONE form for every department (like the TPMS accountability form). */}
+          {data?.combined_link_path && pending > 0 && (
+            <button type="button" onClick={() => navigate(data.combined_link_path)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[var(--accent-indigo)] text-white text-[12.5px] font-black hover:opacity-90">
+              Fill feedback form ({pending} department{pending === 1 ? '' : 's'})
+            </button>
+          )}
         </div>
         {error && <p className="px-5 py-6 text-center text-[12.5px] font-bold text-[var(--accent-red)]">{error}</p>}
         {!loading && !error && cycle && !forms.length && (
@@ -84,6 +95,8 @@ const IdfForms = () => {
                 <span className="inline-flex items-center gap-1 text-[12px] font-bold text-[var(--accent-green)]">
                   <CheckCircle2 size={14} /> Submitted {dayTime(f.submitted_at)}
                 </span>
+              ) : data?.combined_link_path ? (
+                <span className="text-[12px] font-semibold text-[var(--text-muted)]">In your feedback form</span>
               ) : (
                 <div className="flex flex-wrap items-center gap-1.5">
                   {f.link_path && (

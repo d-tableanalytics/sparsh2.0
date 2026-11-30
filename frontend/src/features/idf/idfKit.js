@@ -61,3 +61,11 @@ export const isStaffAdmin = (user) => ['superadmin', 'admin'].includes(user?.rol
 /** Permanent delete (cycles, issues, actions): the Super Admin, the Client Admin and the MD. */
 export const canDelete = (user) => ['superadmin', 'clientadmin'].includes(user?.role)
   || (user?.governance_role || '').trim().toUpperCase() === 'MD';
+
+/** Schedule Action Plan Meeting (TPMS Calendar): Sparsh Admin, Client Admin, MD, HR and HODs. */
+export const canScheduleActionMeeting = (user) => {
+  const gov = (user?.governance_role || '').trim().toUpperCase();
+  const dtype = String(user?.department || '').trim().toUpperCase();
+  return ['superadmin', 'admin', 'clientadmin'].includes(user?.role)
+    || ['MD', 'HR', 'HOD'].includes(gov) || (!gov && ['HOD', 'HR'].includes(dtype));
+};
