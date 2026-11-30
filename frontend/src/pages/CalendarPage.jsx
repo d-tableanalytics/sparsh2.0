@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { createPortal } from 'react-dom';
 import FullCalendar from '@fullcalendar/react';
 import dayGridPlugin from '@fullcalendar/daygrid';
 import timeGridPlugin from '@fullcalendar/timegrid';
@@ -8,8 +7,6 @@ import multiMonthPlugin from '@fullcalendar/multimonth';
 import interactionPlugin from '@fullcalendar/interaction';
 import {  AnimatePresence , motion } from 'framer-motion';
 import api from '../services/api';
-import ResultsMeetingCard from '../features/idf/IdfMeeting';
-import ActionMeetingPanel, { ScheduleActionPlanMeeting } from '../features/idf/IdfActionMeeting';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useNotification } from '../context/NotificationContext';
@@ -22,7 +19,7 @@ import {
     Edit2, CheckCircle, ArrowRightLeft, Ban, PlayCircle, MoreHorizontal,
     PlusCircle, LayoutGrid, Calendar as CalendarIcon, Briefcase, Video, Bell,
     Eye, Lock, ClipboardList, FileText, ChevronDown, CheckCircle2, Circle,
-    ShieldCheck, MessageSquareText, ArrowUpRight, CalendarPlus
+    ShieldCheck
 } from 'lucide-react';
 import ReminderModal from '../components/calendar/ReminderModal';
 import MiniDatePicker from '../components/tasks/MiniDatePicker';
@@ -368,32 +365,6 @@ const TodoRepeatSection = ({ form, setForm, minEndDate: _minEndDate }) => {
     );
 };
 
-// ─── Inter-Departmental Feedback activities (backend idf_service.EVENT_KIND) ───
-const FEEDBACK_KIND = 'idf_feedback';
-// The results meeting of the MD and all HODs, scheduled automatically when a cycle completes.
-const FEEDBACK_MEETING = 'idf_results_meeting';
-// A meeting booked from an action plan (Red repair / Amber interface / company-wide repair).
-const ACTION_MEETING = 'idf_action_meeting';
-const isIdfMeeting = (p) => p?.kind === FEEDBACK_MEETING || p?.kind === ACTION_MEETING;
-// Scheduled (created) -> Pending (the HOD opened the form) -> Overdue (deadline passed) ->
-// Completed (submitted and stored). Past the deadline an unsubmitted one reads Overdue.
-const feedbackStatus = (p = {}) => {
-    const st = p.idf_status || 'Pending';
-    if (st !== 'Pending' && st !== 'Scheduled') return st;
-    const due = String(p.start || '').slice(0, 10);
-    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-    return due && due < today ? 'Overdue' : 'Pending';
-};
-const feedbackColor = (p) => (isIdfMeeting(p) ? '#6366f1'
-    : ({ Completed: '#10b981', Overdue: '#e11d48', Cancelled: '#94a3b8' }[feedbackStatus(p)] || '#0d9488'));
-// The deadline is a DATE (stored as that day's local time), so show the date only.
-const feedbackDueLabel = (start) => {
-    const key = String(start || '').slice(0, 10);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) return '—';
-    const [y, m, d] = key.split('-').map(Number);
-    return new Date(y, m - 1, d).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
-};
-
 const CalendarPage = () => {
     const calendarRef = useRef(null);
     // The card the grid is drawn inside. Watched for width changes — see the observer below.
@@ -416,13 +387,6 @@ const CalendarPage = () => {
     const [_gptProjects, setGptProjects] = useState([]);
 
     const [showSummary, setShowSummary] = useState(false);
-    const [meetingView, setMeetingView] = useState(null);   // the results meeting opened with View
-    // Schedule Action Plan Meeting (Red / Amber / company-wide) — { date } while the picker is open.
-    const [actionMeeting, setActionMeeting] = useState(null);
-    const _gov = (user?.governance_role || '').trim().toUpperCase();
-    const _dtype = String(user?.department || '').trim().toUpperCase();
-    const canScheduleActionMeeting = ['superadmin', 'admin', 'clientadmin'].includes(user?.role)
-        || ['MD', 'HR', 'HOD'].includes(_gov) || (!_gov && ['HOD', 'HR'].includes(_dtype));
     const [summaryDate, setSummaryDate] = useState(null);
     const [dayEvents, setDayEvents] = useState([]);
     const [currentViewDate, setCurrentViewDate] = useState(new Date());
@@ -732,15 +696,6 @@ const CalendarPage = () => {
     // start/end/allDay, so genuine multi-day rendering is untouched.
     const mapApiEvents = (rows) => (rows || []).map(e => {
         const todo = isTodoRow(e);
-        // An Inter-Departmental Feedback activity is a reminder to fill a form, not a session:
-        // it gets its own type, so it is never listed or counted as a session.
-        if (e.extendedProps?.kind === FEEDBACK_KIND || isIdfMeeting(e.extendedProps)) {
-            return {
-                id: e.id, title: e.title, start: e.start, end: e.end, allDay: e.allDay,
-                backgroundColor: 'transparent', borderColor: 'transparent', textColor: 'var(--text-main)',
-                extendedProps: { ...e.extendedProps, id: e.id, type: 'feedback', dotColor: feedbackColor(e.extendedProps) },
-            };
-        }
         return {
             id: e.id, title: e.title,
             start: todo ? dayKey(anchorOf(e)) : anchorOf(e),
@@ -837,8 +792,6 @@ const CalendarPage = () => {
         () => dayEvents.filter(e => e.extendedProps?.type === 'todo' && e.extendedProps?.isCreator !== false),
         [dayEvents]
     );
-
-    const dayFeedback = useMemo(() => dayEvents.filter(e => e.extendedProps?.type === 'feedback'), [dayEvents]);
 
     const activeFilter = statFilter;
     const filteredEvents = useMemo(() => {
@@ -1073,131 +1026,6 @@ const CalendarPage = () => {
         setEventForm({ ...eventForm, assigned_departments: newDepts, assigned_member_ids: newMemberIds });
     };
 
-    // Feedback activity tile: status from the feedback itself (it completes only when the
-    // form is submitted), the submission date, and a way to the form. No Complete / Edit /
-    // Delete — the activity is managed by the feedback cycle.
-    // The results meeting's details (View): purpose, link / venue, invitees and replies, RSVP,
-    // Reschedule. A portal, so it sits above the Day Summary modal.
-    const meetingDialog = meetingView && createPortal(
-        <div className="fixed inset-0 z-[300] bg-black/40 flex items-center justify-center p-4" onClick={() => setMeetingView(null)}>
-            <div onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true"
-                className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl bg-[var(--bg-card)] shadow-2xl">
-                <div className="flex items-start gap-3 px-5 py-4 border-b border-[var(--border)]">
-                    <div className="flex-1 min-w-0">
-                        <p className="text-[10px] font-black text-indigo-600 uppercase tracking-widest">
-                            {meetingView.extendedProps.kind === ACTION_MEETING ? 'Action plan meeting' : 'Feedback results meeting'}
-                        </p>
-                        <h3 className="text-[15px] font-black text-[var(--text-main)] leading-tight">{meetingView.title}</h3>
-                    </div>
-                    <button type="button" onClick={() => setMeetingView(null)} aria-label="Close"
-                        className="p-1 rounded-lg text-[var(--text-muted)] hover:bg-[var(--input-bg)]"><X size={17} /></button>
-                </div>
-                <div className="px-5 py-4 space-y-3">
-                    {meetingView.extendedProps.kind === ACTION_MEETING ? (
-                        <>
-                            <p className="text-[12px] text-[var(--text-muted)] leading-relaxed">{meetingView.extendedProps.description}</p>
-                            {meetingView.extendedProps.idf_action_id && (
-                                <ActionMeetingPanel inCalendar actionId={meetingView.extendedProps.idf_action_id}
-                                    companyId={meetingView.extendedProps.company_id} />
-                            )}
-                        </>
-                    ) : (
-                    <p className="text-[12px] text-[var(--text-muted)] leading-relaxed">
-                        The MD and all HODs review the Inter-Departmental Feedback results together. The MD opens with
-                        "no retaliation"; the Red / Amber / Green bands decide the next steps; within 15 days each HOD
-                        tells their raters "you said, we did".
-                    </p>
-                    )}
-                    {meetingView.extendedProps.kind !== ACTION_MEETING && meetingView.extendedProps.idf_cycle_id && (
-                        <ResultsMeetingCard compact cycleId={meetingView.extendedProps.idf_cycle_id}
-                            companyId={meetingView.extendedProps.company_id} />
-                    )}
-                    {((user?.governance_role || '').trim().toUpperCase() === 'MD' || ['superadmin', 'admin'].includes(user?.role)) && (
-                        <button type="button" onClick={() => navigate('/idf/dashboard')}
-                            className="inline-flex items-center gap-1 text-[12px] font-bold text-indigo-600 hover:underline">
-                            View the results on the Dashboard <ArrowUpRight size={12} />
-                        </button>
-                    )}
-                </div>
-            </div>
-        </div>, document.body);
-
-    const renderFeedbackTile = (ev) => {
-        if (isIdfMeeting(ev.extendedProps)) {
-            // The results meeting — compact: when, Join, your reply, View. Everything else (purpose,
-            // invitees and their replies, Attending / Can't attend, Reschedule) is inside View.
-            const p = ev.extendedProps;
-            const people = (p.assigned_member_ids || []).length;
-            const uid = String(user?._id || user?.id || '');
-            const mine = (p.rsvp || {})[uid]?.response;
-            const invited = (p.assigned_member_ids || []).includes(uid);
-            const reply = { attending: ['Attending', 'bg-emerald-50 text-emerald-700 border-emerald-200'],
-                declined: ["Can't attend", 'bg-rose-50 text-rose-700 border-rose-200'] }[mine]
-                || ['Reply pending', 'bg-amber-50 text-amber-700 border-amber-200'];
-            return (
-                <div key={ev.id} className="relative rounded-[24px] border p-4 overflow-hidden"
-                    style={{ background: 'rgba(99, 102, 241, 0.04)', borderColor: 'rgba(99, 102, 241, 0.25)' }}>
-                    <div className="absolute top-0 right-0 w-1.5 h-full" style={{ background: '#6366f1' }} />
-                    <div className="flex items-center gap-2 text-[10px] font-black text-indigo-600 uppercase tracking-widest">
-                        <MessageSquareText size={11} /> {p.kind === ACTION_MEETING ? 'Action plan meeting' : 'Feedback results meeting'}
-                    </div>
-                    <h4 className="mt-1.5 pr-6 text-[14px] font-black text-[var(--text-main)] leading-tight">{ev.title}</h4>
-                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] font-bold text-[var(--text-muted)]">
-                        <span className="flex items-center gap-1"><Clock size={11} /> <b className="text-[var(--text-main)]">{formatShortIST(ev.start)}</b></span>
-                        {!!people && <span>{people} invited</span>}
-                        {p.location && <span className="truncate">· {p.location}</span>}
-                    </div>
-                    <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-dashed border-[var(--border)] pt-3">
-                        {p.meeting_link && (
-                            <a href={p.meeting_link} target="_blank" rel="noopener noreferrer"
-                                className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-[9px] font-black uppercase tracking-widest hover:opacity-90">
-                                <Video size={11} /> Join
-                            </a>
-                        )}
-                        {invited && <span className={`px-2 py-0.5 rounded-md text-[9px] font-black border ${reply[1]}`}>{reply[0]}</span>}
-                        <button type="button" onClick={() => setMeetingView(ev)}
-                            className="ml-auto flex items-center gap-1 px-3 py-1.5 rounded-lg border border-indigo-200 text-indigo-600 text-[9px] font-black uppercase tracking-widest hover:bg-indigo-50">
-                            <Eye size={11} /> View
-                        </button>
-                    </div>
-                </div>
-            );
-        }
-        const st = feedbackStatus(ev.extendedProps);
-        const chip = {
-            Completed: 'bg-emerald-100 text-emerald-700 border-emerald-200',
-            Overdue: 'bg-rose-100 text-rose-700 border-rose-200',
-            Cancelled: 'bg-slate-100 text-slate-600 border-slate-200',
-            Pending: 'bg-amber-50 text-amber-700 border-amber-200',
-            Scheduled: 'bg-indigo-50 text-indigo-600 border-indigo-100',
-        }[st];
-        return (
-            <div key={ev.id} className={`relative rounded-[24px] border p-4 overflow-hidden ${st === 'Completed' || st === 'Cancelled' ? 'opacity-60' : ''}`}
-                style={{ background: 'rgba(13, 148, 136, 0.03)', borderColor: 'rgba(13, 148, 136, 0.25)' }}>
-                <div className="absolute top-0 right-0 w-1.5 h-full" style={{ background: feedbackColor(ev.extendedProps) }} />
-                <div className="flex items-center gap-2 text-[10px] font-black text-teal-700 uppercase tracking-widest">
-                    <MessageSquareText size={11} /> Feedback activity
-                    <span className={`px-2 py-0.5 rounded-md text-[8px] border ${chip}`}>{st}</span>
-                </div>
-                <h4 className="mt-1.5 pr-6 text-[14px] font-black text-[var(--text-main)] leading-tight">{ev.title}</h4>
-                {ev.extendedProps.description && (
-                    <p className="mt-1 pr-6 text-[11px] text-[var(--text-muted)] leading-snug">{ev.extendedProps.description}</p>
-                )}
-                <div className="mt-3 flex items-center justify-between gap-2 border-t border-dashed border-[var(--border)] pt-3">
-                    <span className="flex items-center gap-1 text-[10px] font-bold text-[var(--text-muted)]">
-                        <Clock size={11} /> Submit by: <b className="text-[var(--text-main)]">{feedbackDueLabel(ev.start)}</b>
-                    </span>
-                    {(st === 'Scheduled' || st === 'Pending' || st === 'Overdue') && ev.extendedProps.isAssigned && (
-                        <button type="button" onClick={() => navigate('/idf/forms')}
-                            className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-teal-600 text-white text-[9px] font-black uppercase tracking-widest hover:opacity-90">
-                            Open feedback form <ArrowUpRight size={11} />
-                        </button>
-                    )}
-                </div>
-            </div>
-        );
-    };
-
     const renderEventTile = (ev) => {
         const s = ev.extendedProps.status;
         const type = ev.extendedProps.type;
@@ -1295,12 +1123,6 @@ const CalendarPage = () => {
                         </h1>
                         <p className="text-[11px] text-[var(--text-muted)] font-bold italic tracking-wide hidden sm:block">Elite session governance & operational accountability engine.</p>
                     </div>
-                    {canScheduleActionMeeting && (
-                        <button type="button" onClick={() => setActionMeeting({ date: null })}
-                            className="self-start sm:self-auto inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--accent-indigo)] text-white text-[11px] font-black uppercase tracking-widest shadow-md shadow-indigo-200/40 hover:opacity-90">
-                            <CalendarPlus size={13} /> Schedule Action Plan Meeting
-                        </button>
-                    )}
                 </div>
 
                 {/* Controls Row - scrollable on mobile */}
@@ -1455,15 +1277,12 @@ const CalendarPage = () => {
                         const isTask = type === 'task';
                         const isORM = type === 'orm_reminder';
                         const isTodo = type === 'todo';
-                        const isFeedback = type === 'feedback';
 
                         return (
                             <div className={`flex items-center gap-1.5 px-2 py-0.5 max-w-full overflow-hidden group/ev transition-all border border-transparent hover:border-indigo-200/50 ${s === 'completed' ? 'opacity-40 grayscale' : ''} ${info.isStart ? 'rounded-l-lg' : ''} ${info.isEnd ? 'rounded-r-lg' : ''} ${!info.isStart && !info.isEnd ? '' : 'rounded-lg'}`}
                                  style={{ 
                                      background: isORM
                                         ? 'rgba(245, 158, 11, 0.1)'
-                                        : isFeedback
-                                           ? 'rgba(13, 148, 136, 0.1)'
                                         : isTodo
                                            ? 'rgba(139, 92, 246, 0.08)'
                                            : (isCreator
@@ -1474,7 +1293,7 @@ const CalendarPage = () => {
                                  }}>
                                 <div className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ background: isORM ? '#f59e0b' : dotColor }}></div>
                                 {isORM && <span className="px-1.5 py-0.5 bg-amber-500 text-white rounded text-[7px] font-black uppercase tracking-tighter shrink-0">ORM</span>}
-                                <span className={`text-[10px] font-black truncate ${isORM ? 'text-amber-700' : isFeedback ? 'text-teal-700' : isTodo ? 'text-violet-700' : (isTask ? 'text-orange-700' : 'text-indigo-700')}`} style={{ textDecoration: s === 'completed' ? 'line-through' : 'none' }}>
+                                <span className={`text-[10px] font-black truncate ${isORM ? 'text-amber-700' : isTodo ? 'text-violet-700' : (isTask ? 'text-orange-700' : 'text-indigo-700')}`} style={{ textDecoration: s === 'completed' ? 'line-through' : 'none' }}>
                                     {info.event.title}
                                 </span>
                             </div>
@@ -1483,11 +1302,6 @@ const CalendarPage = () => {
                 />
             </div>
 
-            {meetingDialog}
-            {actionMeeting && createPortal(
-                <ScheduleActionPlanMeeting date={actionMeeting.date} onClose={() => setActionMeeting(null)}
-                    onDone={() => { setActionMeeting(null); showSuccess('Meeting booked and linked to its action plan.'); fetchData(); }} />,
-                document.body)}
             {/* ─── Day Summary Modal (Tile View) ─── */}
             <AnimatePresence>
                 {showSummary && (
@@ -1521,12 +1335,6 @@ const CalendarPage = () => {
                                         {(canCreate && (!summaryDate || new Date(summaryDate + "T23:59:59") >= new Date() || backdateSettings.allow_backdate || backdateSettings.exception_users.includes(user?.email))) && (
                                             <button onClick={() => openCreateModal('event')} className="flex items-center gap-1.5 px-4 py-1.5 bg-[var(--accent-indigo)] text-white rounded-lg text-[10px] font-black shadow-md shadow-indigo-200/40 hover:opacity-90 transition-all uppercase tracking-widest"> <PlusCircle size={12} /> Add Session </button>
                                         )}
-                                        {canScheduleActionMeeting && (
-                                            <button type="button" onClick={() => setActionMeeting({ date: summaryDate })}
-                                                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-teal-200 text-teal-700 text-[10px] font-black uppercase tracking-widest hover:bg-teal-50">
-                                                <CalendarPlus size={12} /> Action Plan Meeting
-                                            </button>
-                                        )}
                                     </div>
                                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                         {dayEvents.filter(e => e.extendedProps.type === 'event').map(ev => renderEventTile(ev))}
@@ -1537,18 +1345,6 @@ const CalendarPage = () => {
                                         )}
                                     </div>
                                 </div>
-
-                                {/* ─── Feedback activities (Inter-Departmental Feedback) ─── */}
-                                {dayFeedback.length > 0 && (
-                                    <div className="space-y-4">
-                                        <div className="flex items-center justify-between border-b border-[var(--border)] pb-2">
-                                            <h3 className="text-[11px] font-black text-teal-600 uppercase tracking-[0.2em] flex items-center gap-1.5"> <MessageSquareText size={14} /> Feedback activities ({dayFeedback.length}) </h3>
-                                        </div>
-                                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                            {dayFeedback.map(ev => renderFeedbackTile(ev))}
-                                        </div>
-                                    </div>
-                                )}
 
                                 {/* ─── Section 2: Personal Todos ─── */}
                                 {/* Todos only — the user's own private planning list. The backend

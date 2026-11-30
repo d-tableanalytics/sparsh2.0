@@ -1,9 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   CalendarDays, Plus, RefreshCw, Inbox, X, Clock, Building2, Tag, Users2,
   UserCog, CheckCircle2, Paperclip, Upload, FileText, RotateCcw, Trash2, Pencil, Pin,
-  Download, FileSpreadsheet, AlertTriangle, Ban, CheckSquare, Repeat,
+  Download, FileSpreadsheet, AlertTriangle, Ban, CheckSquare, Repeat, CalendarPlus,
 } from 'lucide-react';
+import IdfCalendarCard from '../../idf/IdfCalendarCard';
+import { ScheduleActionPlanMeeting } from '../../idf/IdfActionMeeting';
+import { canScheduleActionMeeting } from '../../idf/idfKit';
 import { DashboardHero, HeroButton, KpiTile, FilterSelect } from '../common/dashboardKit';
 import ScheduleCalendarModal from '../../../components/calendar/ScheduleCalendarModal';
 import { useAuth } from '../../../context/AuthContext';
@@ -54,6 +58,9 @@ const TONE = {
   Completed:   { c: 'var(--accent-green)',  bg: 'var(--accent-green-bg)',  bd: 'var(--accent-green-border)' },
   Cancelled:   { c: 'var(--accent-red)',    bg: 'var(--accent-red-bg)',    bd: 'var(--accent-red-border)' },
   Lapsed:      { c: 'var(--text-muted)',    bg: 'var(--input-bg)',         bd: 'var(--border)' },
+  // Inter-Departmental Feedback form activities (shown here read-only — IdfCalendarCard).
+  Pending:     { c: 'var(--accent-orange)', bg: 'var(--accent-yellow-bg)', bd: 'var(--accent-yellow-border)' },
+  Overdue:     { c: 'var(--accent-red)',    bg: 'var(--accent-red-bg)',    bd: 'var(--accent-red-border)' },
 };
 const toneOf = (s) => TONE[s] || TONE.Scheduled;
 
@@ -241,6 +248,9 @@ const TpmsCalendar = () => {
   // Delete dialog: { events, scope, count, counting, busy }. `count` is the server's dry-run
   // answer for the chosen scope, because a repeating series reaches into other months.
   const [bulkDel, setBulkDel] = useState(null);
+  // Schedule Action Plan Meeting (Inter-Departmental Feedback) — { date } while the picker is open.
+  const [actionMeeting, setActionMeeting] = useState(null);
+  const canActionMeeting = canScheduleActionMeeting(user);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -365,17 +375,19 @@ const TpmsCalendar = () => {
   /* ── select & bulk delete ── */
   // Only what the filters currently show can be deleted: narrowing the filters after ticking
   // boxes drops the hidden ones from the delete instead of deleting things off-screen.
-  const selectedEvents = useMemo(() => filtered.filter((e) => selected.has(e.id)), [filtered, selected]);
-  const allShownSelected = filtered.length > 0 && selectedEvents.length === filtered.length;
+  // Inter-Departmental Feedback items are managed by that module, never deleted from here.
+  const deletable = useMemo(() => filtered.filter((e) => e.source !== 'idf'), [filtered]);
+  const selectedEvents = useMemo(() => deletable.filter((e) => selected.has(e.id)), [deletable, selected]);
+  const allShownSelected = deletable.length > 0 && selectedEvents.length === deletable.length;
   // Shown activities grouped by activity name, for the "select every <activity>" chips.
   const activityGroups = useMemo(() => {
     const m = new Map();
-    filtered.forEach((e) => {
+    deletable.forEach((e) => {
       const k = e.activity || e.title || 'Untitled';
       (m.get(k) || m.set(k, []).get(k)).push(e.id);
     });
     return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-  }, [filtered]);
+  }, [deletable]);
 
   const toggleIds = (ids, on) => setSelected((prev) => {
     const next = new Set(prev);
@@ -492,6 +504,9 @@ const TpmsCalendar = () => {
         {/* Clears any day carried over from a cell click, so the header button keeps opening a
             blank form with no date pre-selected. */}
         <HeroButton icon={Plus} onClick={() => { setScheduleDate(''); setShowModal(true); }}>Schedule</HeroButton>
+        {canActionMeeting && (
+          <HeroButton icon={CalendarPlus} onClick={() => setActionMeeting({ date: null })}>Action Plan Meeting</HeroButton>
+        )}
       </DashboardHero>
 
       <div className="grid grid-cols-3 xl:grid-cols-6 gap-3">
@@ -542,10 +557,10 @@ const TpmsCalendar = () => {
             <div className="flex flex-wrap items-center gap-2 px-4 py-3 border-b border-[var(--border)] bg-[var(--table-header-bg)]">
               <label className="inline-flex items-center gap-2 text-[12px] font-black text-[var(--text-main)] cursor-pointer">
                 <input type="checkbox" className="w-4 h-4 accent-[var(--accent-indigo)]"
-                  checked={allShownSelected} disabled={!filtered.length}
+                  checked={allShownSelected} disabled={!deletable.length}
                   ref={(el) => { if (el) el.indeterminate = selectedEvents.length > 0 && !allShownSelected; }}
-                  onChange={(ev) => toggleIds(filtered.map((e) => e.id), ev.target.checked)} />
-                Select all ({filtered.length})
+                  onChange={(ev) => toggleIds(deletable.map((e) => e.id), ev.target.checked)} />
+                Select all ({deletable.length})
               </label>
               <span className="text-[12px] font-bold text-[var(--text-muted)]">· {selectedEvents.length} selected</span>
               <div className="flex-1" />
@@ -578,12 +593,12 @@ const TpmsCalendar = () => {
               </div>
             )}
             <div className="max-h-[520px] overflow-y-auto divide-y divide-[var(--border)]">
-              {!filtered.length && (
+              {!deletable.length && (
                 <p className="px-5 py-8 text-center text-[12.5px] font-bold text-[var(--text-muted)]">
                   No activities in {MONTHS[month - 1]} {year} match the filters.
                 </p>
               )}
-              {filtered.map((e) => (
+              {deletable.map((e) => (
                 <label key={e.id}
                   className={`flex items-center gap-3 px-4 py-2.5 cursor-pointer hover:bg-[var(--table-hover)] ${selected.has(e.id) ? 'bg-[var(--accent-indigo-bg)]' : ''}`}>
                   <input type="checkbox" className="w-4 h-4 shrink-0 accent-[var(--accent-indigo)]"
@@ -663,7 +678,14 @@ const TpmsCalendar = () => {
             className="w-full mb-3 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-dashed border-[var(--accent-indigo-border)] bg-[var(--accent-indigo-bg)] text-[var(--accent-indigo)] text-[12.5px] font-black hover:bg-[var(--accent-indigo)] hover:text-white transition-all">
             <Plus size={15} /> Schedule an activity on this day
           </button>
+          {canActionMeeting && (
+            <button type="button" onClick={() => { setActionMeeting({ date: openDay }); setOpenDay(null); }}
+              className="w-full -mt-1 mb-3 flex items-center justify-center gap-2 px-4 py-2 rounded-xl border border-[var(--border)] text-[var(--accent-indigo)] text-[12px] font-black hover:bg-[var(--accent-indigo-bg)] transition-all">
+              <CalendarPlus size={14} /> Schedule an Action Plan Meeting on this day
+            </button>
+          )}
           {(byDate[openDay] || []).map((e) => {
+            if (e.source === 'idf') return <IdfCalendarCard key={e.id} e={e} user={user} />;
             const canAct = !['Completed', 'Cancelled', 'Lapsed'].includes(e.status);
             return (
               <div key={e.id} className="rounded-xl border border-[var(--border)] p-3 mb-2.5">
@@ -769,6 +791,11 @@ const TpmsCalendar = () => {
           })}
         </Overlay>
       )}
+
+      {actionMeeting && createPortal(
+        <ScheduleActionPlanMeeting date={actionMeeting.date} onClose={() => setActionMeeting(null)}
+          onDone={() => { setActionMeeting(null); showSuccess('Meeting booked and linked to its action plan.'); load(); }} />,
+        document.body)}
 
       {/* ── Reschedule request (doer) ── */}
       {rr && (

@@ -510,6 +510,28 @@ def _grid(data: bytes, filename: str) -> Dict[str, List[List]]:
     return out
 
 
+def _merges(data: bytes, filename: str) -> Dict[str, List[Tuple[int, int, int, int]]]:
+    """Merged cells per sheet as (row0, row1, col0, col1), 0-based, end-exclusive. The client's
+    template writes each department's Strength / Improvement as ONE cell merged across the rater
+    columns — a note about the department, not the first rater's. Empty if it cannot be read."""
+    name = (filename or "").lower()
+    out: Dict[str, List[Tuple[int, int, int, int]]] = {}
+    try:
+        if name.endswith(".xls"):
+            import xlrd
+            wb = xlrd.open_workbook(file_contents=data, formatting_info=True)
+            for sh in wb.sheets():
+                out[sh.name] = [tuple(m) for m in sh.merged_cells]
+        else:
+            from openpyxl import load_workbook
+            wb = load_workbook(io.BytesIO(data), data_only=True)
+            for ws in wb.worksheets:
+                out[ws.title] = [(m.min_row - 1, m.max_row, m.min_col - 1, m.max_col) for m in ws.merged_cells.ranges]
+    except Exception:
+        return {}
+    return out
+
+
 def _norm(name) -> str:
     s = " ".join(str(name or "").strip().lower().split())
     for suffix in (" department", " dept", " dep"):
@@ -529,6 +551,7 @@ def _cell(rows, r, c):
 def parse_compiled(data: bytes, filename: str, parameters: List[dict]) -> dict:
     """Read the compiled workbook into rated departments, raters, ratings and texts."""
     grids = _grid(data, filename)
+    merges = _merges(data, filename)
     pmap = {_norm(p["name"]): p["code"] for p in parameters}
     sheets = []
     for title, rows in grids.items():
@@ -568,7 +591,16 @@ def parse_compiled(data: bytes, filename: str, parameters: List[dict]) -> dict:
                 if comment_c is not None and _cell(rows, r, comment_c):
                     notes.append({"parameter": pmap[key], "text": str(_cell(rows, r, comment_c))})
             elif key in ("strength", "improvement"):
-                texts = {i: str(_cell(rows, r, i) or "").strip() for i, _ in raters}
+                spans = [m for m in merges.get(title, []) if m[0] <= r < m[1] and m[3] - m[2] > 1]
+                texts = {}
+                for i, _ in raters:
+                    t = str(_cell(rows, r, i) or "").strip()
+                    if not t:
+                        continue
+                    if any(c0 <= i < c1 for _, _, c0, c1 in spans):
+                        notes.append({"parameter": key, "text": t})     # merged across raters: the department's
+                    else:
+                        texts[i] = t
                 if key == "strength":
                     strength = texts
                 else:
@@ -576,7 +608,8 @@ def parse_compiled(data: bytes, filename: str, parameters: List[dict]) -> dict:
                 # Text typed over the label in column B is feedback too — keep it as a note.
                 b = str(_cell(rows, r, 1) or "").strip()
                 if b and _norm(b) not in (_norm(STRENGTH_LABEL), _norm(IMPROVEMENT_LABEL),
-                                          _norm("One thing what department should improve.")):
+                                          _norm("One thing what department should improve."),
+                                          _norm("One thing what departments does well.")):
                     notes.append({"parameter": key, "text": b})
         sheets.append({"receiver": receiver, "raters": [
             {"name": n, "ratings": ratings[i], "strength": strength.get(i, ""), "improvement": improvement.get(i, "")}
@@ -587,14 +620,23 @@ def parse_compiled(data: bytes, filename: str, parameters: List[dict]) -> dict:
     return {"sheets": sheets}
 
 
+def _month_label(period: str) -> str:
+    try:
+        return datetime.strptime(f"{period}-01", "%Y-%m-%d").strftime("%B %Y")
+    except (TypeError, ValueError):
+        return str(period or "")
+
+
 async def import_compiled(user: dict, data: bytes, filename: str, period: str, apply: bool,
-                          create_missing: bool) -> dict:
-    """Preview (apply=False) or load the workbook as `period`'s feedback, REPLACING that
-    month's ratings. Unknown department names are listed; create_missing adds them to the
-    master department list."""
+                          company_id: Optional[str] = None) -> dict:
+    """Dashboard ▸ Import: preview (apply=False) or load a compiled feedback report as
+    `period`'s results — a Completed cycle marked imported. A month that was collected online is
+    never overwritten; re-importing a month that was itself imported replaces it. Department
+    names must match the company's department list — unknown ones are listed and the import
+    stops (nothing is added to the HRMS masters). No email is sent."""
     from app.services import idf_service as S
     from app.services.idf_analysis import generate_actions
-    cid = await S.assert_md(user)
+    cid = await S.assert_md(user, company_id)
     period = str(period or "")[:7]
     if len(period) != 7 or period[4] != "-":
         raise HTTPException(status_code=422, detail="Choose the month to import into (YYYY-MM).")
@@ -608,25 +650,27 @@ async def import_compiled(user: dict, data: bytes, filename: str, period: str, a
     unknown = sorted(n for n in names if _norm(n) not in depts)
     existing = await get_collection(S.COLL_CYCLES).find_one(
         {"company_id": cid, "period": period, "status": {"$ne": S.CYCLE_CANCELLED}})
-    if existing and existing["status"] == S.CYCLE_OPEN:
-        raise HTTPException(status_code=409,
-                            detail=f"The {period} cycle is still open for online feedback — complete or cancel it first.")
-    rated = sum(1 for sh in parsed["sheets"] for r in sh["raters"] if any(v for v in r["ratings"].values()))
-    preview = {"period": period, "departments_rated": len(parsed["sheets"]), "ratings_found": rated,
+    if existing and existing.get("source") != "import":
+        raise HTTPException(status_code=409, detail=(
+            f"{_month_label(period)} already has feedback collected online "
+            f"({existing.get('status')}) — an import never overwrites it. Choose another month."))
+    def has_ratings(r):
+        return any(v for v in r["ratings"].values())
+    rated = sum(1 for sh in parsed["sheets"] for r in sh["raters"] if has_ratings(r))
+    rated_sheets = [sh for sh in parsed["sheets"] if any(has_ratings(r) for r in sh["raters"])]
+    preview = {"period": period, "departments_rated": len(rated_sheets), "ratings_found": rated,
+               "not_rated": [sh["receiver"] for sh in parsed["sheets"] if sh not in rated_sheets],
                "unknown_departments": unknown, "replaces_existing": bool(existing),
-               "sheets": [{"department": sh["receiver"], "raters": [r["name"] for r in sh["raters"]]}
-                          for sh in parsed["sheets"]]}
+               "sheets": [{"department": sh["receiver"], "raters": [r["name"] for r in sh["raters"] if has_ratings(r)]}
+                          for sh in rated_sheets]}
     if not apply:
         return preview
-    if unknown and not create_missing:
+    if unknown:
         raise HTTPException(status_code=422,
                             detail="These departments are not in the department list: " + ", ".join(unknown)
-                            + ". Tick 'add missing departments' or rename them in the file.")
-    if unknown:
-        from app.services.hrms_masters_service import create_master
-        for n in unknown:
-            await create_master("department", cid, {"name": n, "active": True}, user)
-        depts = {_norm(d["name"]): d for d in await S.departments(cid)}
+                            + ". Correct the names in the file (or add the department in HRMS) and import again.")
+    if not rated:
+        raise HTTPException(status_code=422, detail="The file has no ratings (1–5) to import.")
 
     now = datetime.now(timezone.utc)
     pairs, subs, notes = [], [], []
@@ -659,7 +703,7 @@ async def import_compiled(user: dict, data: bytes, filename: str, period: str, a
         await get_collection(S.COLL_SUBMISSIONS).delete_many({"cycle_id": str(cycle_id)})
     else:
         res = await cycles.insert_one({"company_id": cid, "period": period,
-                                       "name": f"Inter-Departmental Feedback {period} (imported)",
+                                       "name": f"Inter-Departmental Feedback {_month_label(period)} (imported)",
                                        "start_date": None, "deadline": None, "created_at": now,
                                        "report_sent_at": None, **fields})
         cycle_id = res.inserted_id

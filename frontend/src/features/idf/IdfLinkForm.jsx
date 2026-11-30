@@ -5,6 +5,7 @@ import { useAuth } from '../../context/AuthContext';
 import { openIdfLink } from '../../services/idfApi';
 import { CARD, day, monthLabel } from './idfKit';
 import IdfFeedbackForm from './IdfFeedbackForm';
+import IdfCombinedForm from './IdfCombinedForm';
 
 /* ─────────────────────────────────────────────────────────────
    Inter-Departmental Feedback ▸ the form an HOD's personal link opens (/idf/f/<token>).
@@ -44,6 +45,7 @@ const IdfLinkForm = () => {
   useEffect(() => { load(); }, [load]);
 
   const f = data?.form;
+  const combined = data?.kind === 'combined';     // ONE form for every department this HOD rates
   const state = done ? 'submitted' : data?.state;
   const back = <Link to="/idf/forms" className="font-bold text-[var(--accent-indigo)] hover:underline">Go to My Feedback Forms</Link>;
 
@@ -59,7 +61,20 @@ const IdfLinkForm = () => {
         </div>
       </header>
 
-      <main className="max-w-3xl mx-auto px-4 py-6 space-y-4">
+      <main className={`${combined ? 'max-w-5xl' : 'max-w-3xl'} mx-auto px-4 py-6 space-y-4`}>
+        {combined && (
+          <div className={`${CARD} p-5`}>
+            <p className="text-[11px] font-black uppercase tracking-wide text-[var(--text-muted)]">Feedback from {data.giver_names.join(', ')}</p>
+            <h1 className="text-[22px] font-black text-[var(--text-main)] leading-tight">
+              {data.forms.map((x) => x.receiver_name).join(', ')}
+            </h1>
+            <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-[var(--text-muted)]">
+              <span>{data.forms.length} department{data.forms.length === 1 ? '' : 's'} — one form</span>
+              <span>{monthLabel(data.cycle.period)}</span>
+              <span className="inline-flex items-center gap-1"><CalendarClock size={12} /> Submit by <b className="text-[var(--text-main)]">{day(data.cycle.deadline)}</b></span>
+            </div>
+          </div>
+        )}
         {f && (
           <div className={`${CARD} p-5`}>
             <p className="text-[11px] font-black uppercase tracking-wide text-[var(--text-muted)]">Feedback for</p>
@@ -82,7 +97,8 @@ const IdfLinkForm = () => {
         )}
 
         {state === 'submitted' && (
-          <Notice icon={CheckCircle2} tone="var(--accent-green)" title={`Feedback for ${f?.receiver_name} has been submitted`}>
+          <Notice icon={CheckCircle2} tone="var(--accent-green)"
+            title={combined ? 'Your feedback has been submitted' : `Feedback for ${f?.receiver_name} has been submitted`}>
             <p>Thank you. It can no longer be changed, and your calendar activity is Completed.</p>
             <p>{back}</p>
           </Notice>
@@ -104,7 +120,7 @@ const IdfLinkForm = () => {
               {(data.parameters || []).map((p, i) => (
                 <div key={p.code || i} className="space-y-1.5">
                   <p className="text-[13px] font-black text-[var(--text-main)]">{i + 1}. {p.name}</p>
-                  <p className="text-[12px] text-[var(--text-muted)]">{p.question.replace(/\b(the department|Department)\b/, f.receiver_name)}</p>
+                  <p className="text-[12px] text-[var(--text-muted)]">{p.question.replace(/\b(the department|Department)\b/, f?.receiver_name || 'each department')}</p>
                   <div className="flex flex-wrap gap-1.5">
                     {Object.entries(data.rating_labels || {}).map(([n, label]) => (
                       <span key={n} className="rounded-lg border border-[var(--border)] px-2.5 py-1 text-[11.5px] font-bold text-[var(--text-muted)]">{n} · {label}</span>
@@ -121,7 +137,9 @@ const IdfLinkForm = () => {
           </>
         )}
 
-        {state === 'open' && (
+        {state === 'open' && combined && <IdfCombinedForm data={data} onSubmitted={() => setDone(true)} />}
+
+        {state === 'open' && !combined && (
           <>
             <div className="flex items-start gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--bg-card)] px-4 py-3 text-[12.5px] text-[var(--text-muted)]">
               <Lock size={15} className="mt-0.5 shrink-0 text-[var(--accent-indigo)]" />

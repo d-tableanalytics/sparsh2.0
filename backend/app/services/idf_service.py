@@ -435,22 +435,32 @@ def _event_timing(p: dict, deadline: date) -> dict:
 
 
 async def _create_events(cid: str, cycle_id: str, pairs: List[dict], deadline: date, now) -> None:
-    """One calendar activity per rater and department to rate (document §4A). It cannot be
-    completed by hand — see guard_calendar_change and the calendar routes."""
+    """ONE calendar activity per HOD for the departments they rate (one combined form, like the
+    TPMS accountability form). It cannot be completed by hand — it turns Completed only when
+    every department on it has been submitted (guard_calendar_change, _complete_finished_events)."""
+    by_rater: Dict[str, dict] = {}
     for p in pairs:
         for rater in p["raters"]:
-            coll = await _rater_collection(rater["id"])
-            ev = await get_collection(coll).insert_one({
-                "kind": EVENT_KIND, "type": "event",
-                "title": f"Inter-Departmental Feedback: rate {p['receiver_name']}",
-                **_event_timing(p, deadline),
-                "user_id": rater["id"], "assigned_member_ids": [rater["id"]],
-                # Document §4D: Scheduled when created -> Pending once the HOD opens the form ->
-                # Overdue after the deadline -> Completed only on stored submission.
-                "company_id": cid, "status": STATUS_SCHEDULED, "idf_status": STATUS_SCHEDULED,
-                "idf_cycle_id": cycle_id, "idf_giver_dept_id": p["giver_dept_id"],
-                "idf_receiver_dept_id": p["receiver_dept_id"], "created_at": now})
+            by_rater.setdefault(rater["id"], {"rater": rater, "pairs": []})["pairs"].append(p)
+    for rid, grp in by_rater.items():
+        names = ", ".join(sorted({p["receiver_name"] for p in grp["pairs"]}))
+        givers = ", ".join(sorted({p["giver_name"] for p in grp["pairs"]}))
+        coll = await _rater_collection(rid)
+        ev = await get_collection(coll).insert_one({
+            "kind": EVENT_KIND, "type": "event",
+            "title": f"Inter-Departmental Feedback: rate {names}",
+            "description": (f"Give {givers}'s feedback about {names} by {deadline.strftime('%d %b %Y')} — one "
+                            f"form for all of them. It completes automatically once the feedback is submitted."),
+            "start": f"{deadline.isoformat()}T10:00:00", "end": f"{deadline.isoformat()}T10:30:00",
+            "user_id": rid, "assigned_member_ids": [rid],
+            # Document §4D: Scheduled when created -> Pending once the HOD opens the form ->
+            # Overdue after the deadline -> Completed only on stored submission.
+            "company_id": cid, "status": STATUS_SCHEDULED, "idf_status": STATUS_SCHEDULED,
+            "idf_cycle_id": cycle_id, "idf_pairs": [[p["giver_dept_id"], p["receiver_dept_id"]] for p in grp["pairs"]],
+            "created_at": now})
+        for p in grp["pairs"]:
             p["events"].append({"id": str(ev.inserted_id), "coll": coll})
+    for p in pairs:
         if p["events"]:
             p["event_id"], p["event_coll"] = p["events"][0]["id"], p["events"][0]["coll"]
 
@@ -465,9 +475,45 @@ async def _create_links(cid: str, cycle_id: str, pairs: List[dict], now) -> None
              for p in pairs for rt in p["raters"]]
     if links:
         await get_collection(COLL_LINKS).insert_many(links)
+    # One combined link per HOD per cycle: it opens every department they rate on one form.
+    for rid in {rt["id"] for p in pairs for rt in p["raters"]}:
+        if not await get_collection(COLL_LINKS).find_one({"cycle_id": cycle_id, "rater_user_id": rid, "kind": "combined"}, {"_id": 1}):
+            await get_collection(COLL_LINKS).insert_one({
+                "kind": "combined", "token": secrets.token_urlsafe(32), "company_id": cid, "cycle_id": cycle_id,
+                "rater_user_id": rid, "status": LINK_SENT, "created_at": now, "last_sent_at": None,
+                "send_count": 0, "opened_at": None, "submitted_at": None})
+
+
+BUSY_SECONDS = 120
+
+
+async def _claim_company(cid: str) -> bool:
+    """One start / add-forms at a time per company, so a double click (or two people at once)
+    can never create the same forms twice. The claim expires by itself if a request dies."""
+    coll = get_collection(COLL_SETTINGS)
+    await coll.update_one({"company_id": cid}, {"$setOnInsert": {"company_id": cid}}, upsert=True)
+    now = _now()
+    res = await coll.update_one(
+        {"company_id": cid, "$or": [{"busy_until": None}, {"busy_until": {"$lt": now}}]},
+        {"$set": {"busy_until": now + timedelta(seconds=BUSY_SECONDS)}})
+    return bool(res.matched_count)
+
+
+async def _release_company(cid: str) -> None:
+    await get_collection(COLL_SETTINGS).update_one({"company_id": cid}, {"$set": {"busy_until": None}})
 
 
 async def start_cycle(user: dict, company_id: Optional[str], payload: dict) -> dict:
+    cid = await assert_manager(user, company_id)
+    if not await _claim_company(cid):
+        raise HTTPException(status_code=409, detail="The cycle is being started right now — refresh in a moment to see it.")
+    try:
+        return await _start_cycle(user, company_id, payload)
+    finally:
+        await _release_company(cid)
+
+
+async def _start_cycle(user: dict, company_id: Optional[str], payload: dict) -> dict:
     """Document §4A: HR/Admin start a cycle, choosing which departments are reviewed and which
     departments give feedback about each. Every rater (the giving department's HOD from Team)
     gets a calendar activity per department to rate, and the initial notification."""
@@ -550,6 +596,16 @@ async def start_cycle(user: dict, company_id: Optional[str], payload: dict) -> d
 
 
 async def add_reviews(user: dict, company_id: Optional[str], cycle_id: str, payload: dict) -> dict:
+    cid = await assert_manager(user, company_id)
+    if not await _claim_company(cid):
+        raise HTTPException(status_code=409, detail="These forms are being added right now — refresh in a moment to see them.")
+    try:
+        return await _add_reviews(user, company_id, cycle_id, payload)
+    finally:
+        await _release_company(cid)
+
+
+async def _add_reviews(user: dict, company_id: Optional[str], cycle_id: str, payload: dict) -> dict:
     """Add more department feedback to a cycle after it has started. The new forms get their
     calendar activity, email and personal link exactly as at the start; forms already in the
     cycle are untouched. A COMPLETED cycle reopens: when the added forms are in it completes
@@ -570,8 +626,8 @@ async def add_reviews(user: dict, company_id: Optional[str], cycle_id: str, payl
     new_cfg = [(g, rv["receiver_dept_id"]) for rv in reviews for g in rv["giver_dept_ids"]
                if (g, rv["receiver_dept_id"]) not in have]
     if not new_cfg:
-        raise HTTPException(status_code=422,
-                            detail="These departments are already in this cycle — tick at least one new department.")
+        raise HTTPException(status_code=409,
+                            detail="Already added — these forms are already in this cycle. Refresh the page to see them.")
     no_head = sorted({depts[g]["name"] for g, _ in new_cfg if not depts[g]["heads"]})
     if no_head:
         raise HTTPException(status_code=422,
@@ -594,7 +650,8 @@ async def add_reviews(user: dict, company_id: Optional[str], cycle_id: str, payl
         # One deadline for the whole cycle: move the activities still pending.
         for p in pairs:
             if p.get("status") != STATUS_COMPLETED:
-                await _set_events(p, _event_timing(p, deadline))
+                t = _event_timing(p, deadline)
+                await _set_events(p, {"start": t["start"], "end": t["end"]})
     pairs += new_pairs
     # The cycle's mapping = what it had + what was added.
     merged: Dict[str, List[str]] = {}
@@ -781,7 +838,7 @@ async def cycle_status(user: dict, company_id: Optional[str], cycle_id: str) -> 
     # Link status per form: the furthest any of its HODs got (Submitted > Opened > Sent).
     rank = {LINK_SENT: 1, LINK_OPENED: 2, LINK_SUBMITTED: 3}
     link_state: Dict[tuple, str] = {}
-    for ln in await get_collection(COLL_LINKS).find({"cycle_id": str(c["_id"])}).to_list(5000):
+    for ln in await get_collection(COLL_LINKS).find({"cycle_id": str(c["_id"]), "kind": {"$ne": "combined"}}).to_list(5000):
         k = (ln["giver_dept_id"], ln["receiver_dept_id"])
         if rank.get(ln.get("status"), 0) > rank.get(link_state.get(k), 0):
             link_state[k] = ln["status"]
@@ -834,7 +891,24 @@ async def list_links(user: dict, company_id: Optional[str], cycle_id: Optional[s
     pairs = {(p["giver_dept_id"], p["receiver_dept_id"]): p for p in c.get("pairs") or []}
     base = await _link_base()
     rows = []
-    for ln in await get_collection(COLL_LINKS).find({"cycle_id": str(c["_id"])}).to_list(5000):
+    all_links = await get_collection(COLL_LINKS).find({"cycle_id": str(c["_id"])}).to_list(5000)
+    combined = [ln for ln in all_links if ln.get("kind") == "combined"]
+    for ln in combined:                       # one row per HOD: their one combined form
+        mine = [p for p in pairs.values() if ln["rater_user_id"] in (p.get("rater_user_ids") or [])]
+        if not mine:
+            continue
+        rt = next((r for p in mine for r in p.get("raters") or [] if r.get("id") == ln["rater_user_id"]), {})
+        done = all(p.get("status") == STATUS_COMPLETED for p in mine)
+        status = LINK_SUBMITTED if done else LINK_CLOSED if c.get("status") != CYCLE_OPEN else (ln.get("status") or LINK_SENT)
+        rows.append({"id": str(ln["_id"]), "giver_name": ", ".join(sorted({p["giver_name"] for p in mine})),
+                     "receiver_name": ", ".join(sorted({p["receiver_name"] for p in mine})),
+                     "rater_name": rt.get("name"), "rater_email": rt.get("email"), "status": status,
+                     "forms": len(mine), "forms_done": sum(1 for p in mine if p.get("status") == STATUS_COMPLETED),
+                     "last_sent_at": ln.get("last_sent_at") or ln.get("created_at"),
+                     "send_count": ln.get("send_count") or 0, "opened_at": ln.get("opened_at"),
+                     "submitted_at": max((p.get("submitted_at") for p in mine if p.get("submitted_at")), default=None),
+                     "link_path": f"/idf/f/{ln['token']}", "link": form_url(base, ln["token"]) if base else None})
+    for ln in ([] if combined else all_links):   # cycles from before the combined form: per department
         p = pairs.get((ln["giver_dept_id"], ln["receiver_dept_id"]))
         if not p:
             continue
@@ -863,6 +937,20 @@ async def resend_link(user: dict, company_id: Optional[str], link_id: str) -> di
     if not ln:
         raise HTTPException(status_code=404, detail="Form link not found.")
     c = await get_collection(COLL_CYCLES).find_one({"_id": _oid(ln["cycle_id"])})
+    if ln.get("kind") == "combined":
+        if not c or c.get("status") != CYCLE_OPEN:
+            raise HTTPException(status_code=409, detail=f"This feedback cycle is {(c or {}).get('status')}.")
+        pending = [p for p in c.get("pairs") or [] if ln["rater_user_id"] in (p.get("rater_user_ids") or [])
+                   and p.get("status") != STATUS_COMPLETED]
+        if not pending:
+            raise HTTPException(status_code=409, detail="This HOD has already submitted all their feedback.")
+        sent = await _notify_raters(pending, date.fromisoformat(c["deadline"]), "resend", str(c["_id"]),
+                                    only_rater=ln["rater_user_id"])
+        if not sent:
+            raise HTTPException(status_code=422,
+                                detail="The email could not be sent — check the HOD's email address and the email settings.")
+        await audit(cid, user, "form link resent", {"cycle_id": str(c["_id"]), "forms": len(pending)})
+        return {"ok": True}
     pair = next((p for p in (c or {}).get("pairs") or []
                  if p["giver_dept_id"] == ln["giver_dept_id"] and p["receiver_dept_id"] == ln["receiver_dept_id"]), None)
     if not c or not pair:
@@ -905,9 +993,9 @@ async def my_forms(user: dict) -> dict:
     if not c:
         return {"cycle": None, "forms": [], "parameters": [], "is_hod": bool(mine)}
     # The caller's own personal link to each form (the same one their email carries).
-    own = {(ln["giver_dept_id"], ln["receiver_dept_id"]): ln["token"]
-           for ln in await get_collection(COLL_LINKS).find(
-               {"cycle_id": str(c["_id"]), "rater_user_id": uid}).to_list(500)}
+    own_links = await get_collection(COLL_LINKS).find({"cycle_id": str(c["_id"]), "rater_user_id": uid}).to_list(500)
+    own = {(ln["giver_dept_id"], ln["receiver_dept_id"]): ln["token"] for ln in own_links if ln.get("kind") != "combined"}
+    combined_tok = next((ln["token"] for ln in own_links if ln.get("kind") == "combined"), None)
     base = await _link_base()
     forms = []
     for p in c.get("pairs") or []:
@@ -925,7 +1013,10 @@ async def my_forms(user: dict) -> dict:
                       "deadline": c.get("deadline")},
             "forms": forms, "parameters": c.get("parameters") or DEFAULT_PARAMETERS,
             "comment_required_for": c.get("comment_required_for") or DEFAULT_COMMENT_REQUIRED,
-            "rating_labels": _labels(c), "is_hod": bool(mine) or bool(forms)}
+            "rating_labels": _labels(c), "is_hod": bool(mine) or bool(forms),
+            # The ONE form for every department this HOD rates (like the TPMS accountability form).
+            "combined_link_path": f"/idf/f/{combined_tok}" if combined_tok else None,
+            "combined_link": form_url(base, combined_tok) if combined_tok and base else None}
 
 
 async def open_link(user: dict, token: str) -> dict:
@@ -938,10 +1029,13 @@ async def open_link(user: dict, token: str) -> dict:
     cid, uid = ln["company_id"], str(user.get("_id") or "")
     staff = _is_staff_admin(user)          # Sparsh Super Admin / Admin: may open any link, to preview it
     if not staff and (await user_company_id(user) != cid or (
-            ln["rater_user_id"] != uid and ln["giver_dept_id"] not in await _my_dept_ids(user, cid))):
+            ln["rater_user_id"] != uid and (ln.get("kind") == "combined"
+                                            or ln["giver_dept_id"] not in await _my_dept_ids(user, cid)))):
         raise HTTPException(status_code=403,
                             detail="This feedback link was sent to another HOD. Log in with the account it was emailed to.")
     c = await get_collection(COLL_CYCLES).find_one({"_id": _oid(ln["cycle_id"])})
+    if ln.get("kind") == "combined":
+        return await _open_combined(ln, c, user, uid, staff)
     pair = next((p for p in (c or {}).get("pairs") or []
                  if p["giver_dept_id"] == ln["giver_dept_id"] and p["receiver_dept_id"] == ln["receiver_dept_id"]), None)
     if not c or not pair:
@@ -968,15 +1062,61 @@ async def open_link(user: dict, token: str) -> dict:
             "rating_labels": _labels(c)}
 
 
-async def submit(user: dict, payload: dict) -> dict:
-    """Document §3D: validate, store, then — and only then — complete the calendar activity.
-    Not editable afterwards. When the last mandatory feedback is in, the cycle completes and
-    the report package goes to the MD (idf_reports)."""
-    cid = await user_company_id(user)
-    uid = str(user.get("_id") or "")
-    c = await get_collection(COLL_CYCLES).find_one({"company_id": cid, "status": CYCLE_OPEN}) if cid else None
+async def _open_combined(ln: dict, c: Optional[dict], user: dict, uid: str, staff: bool) -> dict:
+    """The HOD's ONE form: every department they rate in the cycle (TPMS-accountability style)."""
     if not c:
-        raise HTTPException(status_code=409, detail="There is no open feedback cycle.")
+        raise HTTPException(status_code=404, detail="This feedback form no longer exists.")
+    rid = ln["rater_user_id"]
+    mine = [p for p in c.get("pairs") or [] if rid in (p.get("rater_user_ids") or [])]
+    if not mine:
+        raise HTTPException(status_code=404, detail="There is no feedback for you to give in this cycle.")
+    all_done = all(p.get("status") == STATUS_COMPLETED for p in mine)
+    state = "submitted" if all_done else "closed" if c["status"] != CYCLE_OPEN else "open"
+    if staff:
+        state = "preview" if state == "open" else state
+    if state == "open":
+        for p in mine:
+            if p.get("status") != STATUS_COMPLETED:
+                await _mark_pending(p, uid)
+        if ln.get("status") == LINK_SENT:
+            await get_collection(COLL_LINKS).update_one({"_id": ln["_id"]}, {"$set": {"status": LINK_OPENED, "opened_at": _now()}})
+    return {"kind": "combined", "state": state, "cycle_status": c["status"],
+            "cycle": {"id": str(c["_id"]), "name": c.get("name"), "period": c.get("period"), "deadline": c.get("deadline")},
+            "giver_names": sorted({p["giver_name"] for p in mine}),
+            "forms": [{"giver_dept_id": p["giver_dept_id"], "giver_name": p["giver_name"],
+                       "receiver_dept_id": p["receiver_dept_id"], "receiver_name": p["receiver_name"],
+                       "status": _pair_status(p, c.get("deadline") or "9999-12-31"), "submitted_at": p.get("submitted_at")}
+                      for p in sorted(mine, key=lambda p: p["receiver_name"].lower())],
+            "parameters": c.get("parameters") or DEFAULT_PARAMETERS,
+            "comment_required_for": c.get("comment_required_for") or DEFAULT_COMMENT_REQUIRED,
+            "rating_labels": _labels(c)}
+
+
+async def _complete_finished_events(cycle_id) -> None:
+    """A (shared) calendar activity turns Completed only when EVERY department on it is in."""
+    c = await get_collection(COLL_CYCLES).find_one({"_id": cycle_id})
+    done, open_ = {}, set()
+    for p in (c or {}).get("pairs") or []:
+        for ev in _pair_events(p):
+            if p.get("status") == STATUS_COMPLETED:
+                done[ev["id"]] = ev["coll"]
+            else:
+                open_.add(ev["id"])
+    for eid, coll in done.items():
+        if eid not in open_:
+            await get_collection(coll).update_one(
+                {"_id": _oid(eid), "idf_status": {"$ne": STATUS_COMPLETED}},
+                {"$set": {"status": STATUS_COMPLETED, "idf_status": STATUS_COMPLETED, "completed_at": _now()}})
+    # A combined link is Submitted once its HOD has given every department's feedback.
+    for ln in await get_collection(COLL_LINKS).find({"cycle_id": str(cycle_id), "kind": "combined"}).to_list(500):
+        mine = [p for p in (c or {}).get("pairs") or [] if ln["rater_user_id"] in (p.get("rater_user_ids") or [])]
+        if mine and all(p.get("status") == STATUS_COMPLETED for p in mine) and ln.get("status") != LINK_SUBMITTED:
+            await get_collection(COLL_LINKS).update_one({"_id": ln["_id"]},
+                                                        {"$set": {"status": LINK_SUBMITTED, "submitted_at": _now()}})
+
+
+async def _validate_submission(c: dict, user: dict, uid: str, cid: str, payload: dict):
+    """Check one department's feedback; returns (pair index, pair, clean record). Raises on error."""
     g, r = str(payload.get("giver_dept_id") or ""), str(payload.get("receiver_dept_id") or "")
     idx = next((i for i, p in enumerate(c.get("pairs") or [])
                 if p["giver_dept_id"] == g and p["receiver_dept_id"] == r), None)
@@ -1018,35 +1158,78 @@ async def submit(user: dict, payload: dict) -> dict:
     if not strength or not improvement:
         raise HTTPException(status_code=422,
                             detail="Strength and Improvement are mandatory: one thing they do well, one to improve.")
-
-    now = _now()
-    coll = get_collection(COLL_SUBMISSIONS)
-    if await coll.find_one({"cycle_id": str(c["_id"]), "giver_dept_id": g, "receiver_dept_id": r}, {"_id": 1}):
+    if await get_collection(COLL_SUBMISSIONS).find_one(
+            {"cycle_id": str(c["_id"]), "giver_dept_id": g, "receiver_dept_id": r}, {"_id": 1}):
         raise HTTPException(status_code=409, detail="This feedback has already been submitted.")
-    await coll.insert_one({
-        "company_id": cid, "cycle_id": str(c["_id"]), "period": c["period"],
-        "giver_dept_id": g, "giver_name": pair["giver_name"],
-        "receiver_dept_id": r, "receiver_name": pair["receiver_name"],
-        "rater_user_id": uid, "ratings": ratings, "comments": comments,
-        "strength": strength, "improvement": improvement, "submitted_at": now, "source": "form"})
-    # Stored successfully -> NOW complete the pair and its calendar activity (document §4C).
-    await get_collection(COLL_CYCLES).update_one(
-        {"_id": c["_id"]}, {"$set": {f"pairs.{idx}.status": STATUS_COMPLETED, f"pairs.{idx}.submitted_at": now}})
-    # Every HOD's activity for this pair completes — the department's feedback is in.
-    await _set_events(pair, {"status": STATUS_COMPLETED, "idf_status": STATUS_COMPLETED, "completed_at": now})
-    for ln in await get_collection(COLL_LINKS).find(
-            {"cycle_id": str(c["_id"]), "giver_dept_id": g, "receiver_dept_id": r}).to_list(20):
-        await get_collection(COLL_LINKS).update_one(
-            {"_id": ln["_id"]}, {"$set": {"status": LINK_SUBMITTED, "submitted_at": now}})
-    await audit(cid, user, "feedback submitted", {"cycle_id": str(c["_id"]),
-                                                  "from": pair["giver_name"], "about": pair["receiver_name"]})
+    return idx, pair, {"company_id": cid, "cycle_id": str(c["_id"]), "period": c["period"],
+                       "giver_dept_id": g, "giver_name": pair["giver_name"],
+                       "receiver_dept_id": r, "receiver_name": pair["receiver_name"],
+                       "rater_user_id": uid, "ratings": ratings, "comments": comments,
+                       "strength": strength, "improvement": improvement, "source": "form"}
 
+
+async def _store_submissions(c: dict, user: dict, cid: str, items: list) -> dict:
+    """Store validated feedback, THEN complete the pairs, their calendar activities and links
+    (document §4C), and complete the cycle when the last mandatory feedback is in."""
+    now = _now()
+    for idx, pair, rec in items:
+        await get_collection(COLL_SUBMISSIONS).insert_one({**rec, "submitted_at": now})
+        await get_collection(COLL_CYCLES).update_one(
+            {"_id": c["_id"]}, {"$set": {f"pairs.{idx}.status": STATUS_COMPLETED, f"pairs.{idx}.submitted_at": now}})
+        for ln in await get_collection(COLL_LINKS).find(
+                {"cycle_id": str(c["_id"]), "giver_dept_id": rec["giver_dept_id"],
+                 "receiver_dept_id": rec["receiver_dept_id"]}).to_list(20):
+            await get_collection(COLL_LINKS).update_one(
+                {"_id": ln["_id"]}, {"$set": {"status": LINK_SUBMITTED, "submitted_at": now}})
+        await audit(cid, user, "feedback submitted", {"cycle_id": str(c["_id"]),
+                                                      "from": pair["giver_name"], "about": pair["receiver_name"]})
+    await _complete_finished_events(c["_id"])
     fresh = await get_collection(COLL_CYCLES).find_one({"_id": c["_id"]})
     report = None
     if all(p.get("status") == STATUS_COMPLETED for p in fresh.get("pairs") or []):
         report = await complete_cycle(fresh)
-    return {"ok": True, "status": STATUS_COMPLETED, "submitted_at": now,
+    return {"ok": True, "status": STATUS_COMPLETED, "submitted_at": now, "submitted": len(items),
             "cycle_completed": bool(report), "md_emailed": (report or {}).get("md_emailed", 0)}
+
+
+async def _open_cycle_for(user: dict):
+    cid = await user_company_id(user)
+    c = await get_collection(COLL_CYCLES).find_one({"company_id": cid, "status": CYCLE_OPEN}) if cid else None
+    if not c:
+        raise HTTPException(status_code=409, detail="There is no open feedback cycle.")
+    return cid, c
+
+
+async def submit(user: dict, payload: dict) -> dict:
+    """Document §3D: validate, store, then — and only then — complete the calendar activity.
+    Not editable afterwards. When the last mandatory feedback is in, the cycle completes and
+    the report package goes to the MD (idf_reports)."""
+    cid, c = await _open_cycle_for(user)
+    item = await _validate_submission(c, user, str(user.get("_id") or ""), cid, payload)
+    return await _store_submissions(c, user, cid, [item])
+
+
+async def submit_many(user: dict, payload: dict) -> dict:
+    """The combined form: every department's feedback is checked FIRST — one mistake and nothing
+    is stored, the message names the department — then all of it is stored together."""
+    cid, c = await _open_cycle_for(user)
+    uid = str(user.get("_id") or "")
+    forms = payload.get("forms") or []
+    if not forms:
+        raise HTTPException(status_code=422, detail="There is no feedback to submit.")
+    items, seen = [], set()
+    for f in forms:
+        key = (str(f.get("giver_dept_id") or ""), str(f.get("receiver_dept_id") or ""))
+        if key in seen:
+            raise HTTPException(status_code=422, detail="The same department is listed twice.")
+        seen.add(key)
+        name = next((p["receiver_name"] for p in c.get("pairs") or []
+                     if (p["giver_dept_id"], p["receiver_dept_id"]) == key), "a department")
+        try:
+            items.append(await _validate_submission(c, user, uid, cid, f))
+        except HTTPException as e:
+            raise HTTPException(status_code=e.status_code, detail=f"{name}: {e.detail}")
+    return await _store_submissions(c, user, cid, items)
 
 
 async def complete_cycle(cycle: dict, send_report: bool = True) -> dict:
@@ -1104,9 +1287,13 @@ async def _notify_raters(pairs: List[dict], deadline: date, kind: str, cycle_id:
     links in the first email and every reminder)."""
     base = await _link_base()
     tokens: Dict[tuple, str] = {}
+    combined: Dict[str, str] = {}             # rater -> their ONE combined form
     if cycle_id:
         for ln in await get_collection(COLL_LINKS).find({"cycle_id": cycle_id}).to_list(5000):
-            tokens[(ln["giver_dept_id"], ln["receiver_dept_id"], ln["rater_user_id"])] = ln["token"]
+            if ln.get("kind") == "combined":
+                combined[ln["rater_user_id"]] = ln["token"]
+            else:
+                tokens[(ln["giver_dept_id"], ln["receiver_dept_id"], ln["rater_user_id"])] = ln["token"]
     by_rater: Dict[str, dict] = {}
     for p in pairs:
         if p.get("status") == STATUS_COMPLETED:
@@ -1119,7 +1306,7 @@ async def _notify_raters(pairs: List[dict], deadline: date, kind: str, cycle_id:
             r = by_rater.setdefault(rt["id"], {"email": rt["email"], "name": rt.get("name"), "items": []})
             tok = tokens.get((p["giver_dept_id"], p["receiver_dept_id"], rt["id"]))
             link = (f' — <a href="{form_url(base, tok)}" style="font-weight:bold">Open feedback form</a>'
-                    if tok and base else "")
+                    if tok and base and rt["id"] not in combined else "")
             r["items"].append(f"<b>{p['receiver_name']}</b> (from {p['giver_name']}){link}")
     # The wording is the Notification Template for each kind (Notification Templates ▸
     # Inter-Departmental Feedback); this code only supplies the values.
@@ -1130,13 +1317,20 @@ async def _notify_raters(pairs: List[dict], deadline: date, kind: str, cycle_id:
     cid = (cyc or {}).get("company_id")
     sent = 0
     for uid, r in by_rater.items():
+        links_html = html_list(r["items"])
+        if combined.get(uid) and base:        # one link opens the form for every department listed
+            links_html += (f'<p><a href="{form_url(base, combined[uid])}" style="font-weight:bold">'
+                           f'Open your feedback form</a> — one form for all of them.</p>')
         ctx = {"cycle_month": _month((cyc or {}).get("period")), "deadline": deadline.strftime("%d %b %Y"),
-               "form_links": html_list(r["items"])}
+               "form_links": links_html}
         try:
             if await idf_mail({"_id": uid, "email": r["email"], "full_name": r.get("name"), "company_id": cid},
                               event, ctx, cid):
                 sent += 1
                 if cycle_id:      # "Last sent" on the Form Links page
+                    await get_collection(COLL_LINKS).update_many(
+                        {"cycle_id": cycle_id, "rater_user_id": uid, "kind": "combined"},
+                        {"$set": {"last_sent_at": _now()}, "$inc": {"send_count": 1}})
                     for p in pairs:
                         if p.get("status") == STATUS_COMPLETED:
                             continue

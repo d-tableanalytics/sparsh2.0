@@ -244,12 +244,14 @@ const IdfActions = () => {
           <div className={`${CARD} px-6 py-12 text-center`}>
             <ListChecks size={26} className="mx-auto text-[var(--text-muted)]" />
             <p className="mt-2 text-[13.5px] font-black text-[var(--text-main)]">
-              {all.length ? 'No actions match these filters' : isOwner ? 'No action plans for your department' : 'No action plans yet'}
+              {all.length ? 'No actions match these filters' : data?.open_cycle ? 'Action plans come when the cycle completes'
+                : isOwner ? 'No action plans for your department' : 'No action plans yet'}
             </p>
             <p className="text-[12px] text-[var(--text-muted)]">
               {all.length ? 'Clear a filter to see more.'
-                : isOwner ? 'Your department was not rated in a completed cycle, so it owns no improvement actions yet. The plans your feedback led to are listed below.'
-                  : 'They are created automatically when a feedback cycle completes.'}
+                : data?.open_cycle ? `The ${monthLabel(data.open_cycle.period)} cycle is still collecting feedback (${data.open_cycle.completed} of ${data.open_cycle.total} forms submitted). Scores and action plans are created automatically once every form is in.`
+                  : isOwner ? 'Your department was not rated in a completed cycle, so it owns no improvement actions yet. The plans your feedback led to are listed below.'
+                    : 'They are created automatically when a feedback cycle completes.'}
             </p>
           </div>
         )

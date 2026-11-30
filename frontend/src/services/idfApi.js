@@ -40,12 +40,23 @@ export const getMyIdfForms = () => api.get('/idf/my-forms');
 // The personal form link emailed to an HOD — opened at /idf/f/<token>.
 export const openIdfLink = (token) => api.get(`/idf/link/${encodeURIComponent(token)}`);
 export const submitIdfFeedback = (payload) => api.post('/idf/submit', payload);
+// The combined form: every department's feedback in one submit (checked first, stored together).
+export const submitIdfFeedbackMany = (payload) => api.post('/idf/submit-many', payload);
 
 // The MD's dashboard; a Sparsh Super Admin / Admin passes the company they picked.
 export const getIdfDashboard = (cycleId, companyId) =>
   api.get('/idf/dashboard', { params: { ...(cycleId ? { cycle_id: cycleId } : {}), ...(companyId ? { company_id: companyId } : {}) } });
 export const downloadIdfReport = (cycleId, kind, companyId) =>
   api.get(`/idf/reports/${cycleId}/${kind}`, { responseType: 'blob', ...co(companyId) });
+// Dashboard ▸ Import a compiled feedback report as a month's results (apply=false previews).
+export const importIdfReport = (file, period, apply, companyId) => {
+  const fd = new FormData();
+  fd.append('file', file);
+  fd.append('period', period);
+  fd.append('apply', apply ? 'true' : 'false');
+  if (companyId) fd.append('company_id', companyId);
+  return api.post('/idf/import', fd, { headers: { 'Content-Type': 'multipart/form-data' } });
+};
 
 // "You said, we did" (Standard Approach: close the loop within 15 days of results).
 export const getIdfResponses = (companyId) => api.get('/idf/responses', co(companyId));
