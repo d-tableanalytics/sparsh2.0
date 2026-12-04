@@ -58,14 +58,20 @@ export const saveBlob = (data, name) => {
 /** The company the page acts on: a Sparsh Admin picks one; everyone else uses their own. */
 export const isStaffAdmin = (user) => ['superadmin', 'admin'].includes(user?.role);
 
+/** MD: governance role MD — or, with none set, MD picked in Team's Governance Role dropdown
+ *  (stored in `department`). Mirrors backend idf_service.is_md. */
+export const isMd = (user) => {
+  const gov = (user?.governance_role || '').trim().toUpperCase();
+  return gov === 'MD' || (!gov && String(user?.department || '').trim().toUpperCase() === 'MD');
+};
+
 /** Permanent delete (cycles, issues, actions): the Super Admin, the Client Admin and the MD. */
-export const canDelete = (user) => ['superadmin', 'clientadmin'].includes(user?.role)
-  || (user?.governance_role || '').trim().toUpperCase() === 'MD';
+export const canDelete = (user) => ['superadmin', 'clientadmin'].includes(user?.role) || isMd(user);
 
 /** Schedule Action Plan Meeting (TPMS Calendar): Sparsh Admin, Client Admin, MD, HR and HODs. */
 export const canScheduleActionMeeting = (user) => {
   const gov = (user?.governance_role || '').trim().toUpperCase();
   const dtype = String(user?.department || '').trim().toUpperCase();
   return ['superadmin', 'admin', 'clientadmin'].includes(user?.role)
-    || ['MD', 'HR', 'HOD'].includes(gov) || (!gov && ['HOD', 'HR'].includes(dtype));
+    || ['MD', 'HR', 'HOD'].includes(gov) || (!gov && ['MD', 'HOD', 'HR'].includes(dtype));
 };

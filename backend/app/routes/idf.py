@@ -241,12 +241,14 @@ async def idf_report(cycle_id: str, kind: str, company_id: Optional[str] = Query
 
 @router.post("/import")
 async def idf_import(file: UploadFile = File(...), period: str = Form(...), apply: bool = Form(False),
-                     company_id: Optional[str] = Form(None), current_user: dict = Depends(get_current_user)):
+                     company_id: Optional[str] = Form(None), skip_unknown: bool = Form(False),
+                     current_user: dict = Depends(get_current_user)):
     """Dashboard ▸ Import a compiled feedback report as a month's results (preview first)."""
     data = await file.read()
     if len(data) > 10 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="The file is larger than 10 MB.")
-    return await reports.import_compiled(current_user, data, file.filename or "", period, apply, company_id or None)
+    return await reports.import_compiled(current_user, data, file.filename or "", period, apply,
+                                         company_id or None, skip_unknown)
 
 
 @router.get("/actions")

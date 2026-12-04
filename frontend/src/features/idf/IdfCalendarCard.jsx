@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { Clock, Building2, MessageSquareText, Video, Eye, ArrowUpRight, X, Users2 } from 'lucide-react';
 import ResultsMeetingCard from './IdfMeeting';
 import ActionMeetingPanel from './IdfActionMeeting';
+import { isMd } from './idfKit';
 
 /* ─────────────────────────────────────────────────────────────
    Inter-Departmental Feedback ▸ an item on the TPMS Calendar (backend services/idf_calendar.py):
@@ -35,7 +36,7 @@ const dueLabel = (ymd) => {
 const MeetingDialog = ({ e, user, onClose }) => {
   const navigate = useNavigate();
   const isAction = e.kind === 'idf_action_meeting';
-  const showDashboard = (user?.governance_role || '').trim().toUpperCase() === 'MD' || ['superadmin', 'admin'].includes(user?.role);
+  const showDashboard = isMd(user) || ['superadmin', 'admin', 'clientadmin'].includes(user?.role);
   return createPortal(
     <div className="fixed inset-0 z-[300] bg-black/40 flex items-center justify-center p-4" onClick={onClose}>
       <div onClick={(ev) => ev.stopPropagation()} role="dialog" aria-modal="true"

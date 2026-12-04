@@ -144,7 +144,7 @@ const Sidebar = ({ isMobileOpen, setIsMobileOpen, onWidthChange }) => {
 
   // Inter-Department Feedback: which entries this user gets (HOD forms / MD feedback / setup).
   // The server decides; until it answers — or if it fails — nothing is shown.
-  const NO_IDF = { is_hod: false, is_md: false, can_manage: false, has_actions: false, is_coordinator: false };
+  const NO_IDF = { is_hod: false, is_md: false, can_manage: false, has_actions: false, is_coordinator: false, can_view_dashboard: false };
   const [idfAccess, setIdfAccess] = useState(NO_IDF);
   useEffect(() => {
     if (!user?._id) return undefined;
@@ -159,8 +159,8 @@ const Sidebar = ({ isMobileOpen, setIsMobileOpen, onWidthChange }) => {
   // HR/Admin → cycles, links, setup; action owners → My Actions; everyone → Raise an Issue.
   const idfSubmodules = [
     ...(idfAccess.is_hod ? [{ name: 'My Feedback Forms', path: '/idf/forms', icon: ClipboardCheck }] : []),
-    // Dashboard: the company MD, and the Sparsh Super Admin / Admin (any company, picked on the page).
-    ...(idfAccess.is_md || idfAccess.is_coordinator ? [{ name: 'Dashboard', path: '/idf/dashboard', icon: ShieldCheck }] : []),
+    // Dashboard: the company MD and Client Admin, and the Sparsh Super Admin / Admin (any company, picked on the page).
+    ...(idfAccess.can_view_dashboard || idfAccess.is_md || idfAccess.is_coordinator ? [{ name: 'Dashboard', path: '/idf/dashboard', icon: ShieldCheck }] : []),
     // Action plans: the MD and the TPS Coordinator see all; an action owner sees their own.
     ...(idfAccess.is_md || idfAccess.is_coordinator
       ? [{ name: 'Action Plans', path: '/idf/actions', icon: ListChecks }]

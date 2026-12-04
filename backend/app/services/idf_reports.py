@@ -628,12 +628,13 @@ def _month_label(period: str) -> str:
 
 
 async def import_compiled(user: dict, data: bytes, filename: str, period: str, apply: bool,
-                          company_id: Optional[str] = None) -> dict:
+                          company_id: Optional[str] = None, skip_unknown: bool = False) -> dict:
     """Dashboard ▸ Import: preview (apply=False) or load a compiled feedback report as
     `period`'s results — a Completed cycle marked imported. A month that was collected online is
     never overwritten; re-importing a month that was itself imported replaces it. Department
     names must match the company's department list — unknown ones are listed and the import
-    stops (nothing is added to the HRMS masters). No email is sent."""
+    stops, unless `skip_unknown`: then their sheets / rater columns are left out and the rest is
+    imported (nothing is ever added to the HRMS masters). No email is sent."""
     from app.services import idf_service as S
     from app.services.idf_analysis import generate_actions
     cid = await S.assert_md(user, company_id)
@@ -648,6 +649,10 @@ async def import_compiled(user: dict, data: bytes, filename: str, period: str, a
         names.add(sh["receiver"])
         names.update(r["name"] for r in sh["raters"])
     unknown = sorted(n for n in names if _norm(n) not in depts)
+    if skip_unknown and unknown:
+        # Leave out a sheet about an unknown department, and an unknown department's column.
+        parsed["sheets"] = [{**sh, "raters": [r for r in sh["raters"] if _norm(r["name"]) in depts]}
+                            for sh in parsed["sheets"] if _norm(sh["receiver"]) in depts]
     existing = await get_collection(S.COLL_CYCLES).find_one(
         {"company_id": cid, "period": period, "status": {"$ne": S.CYCLE_CANCELLED}})
     if existing and existing.get("source") != "import":
@@ -660,15 +665,16 @@ async def import_compiled(user: dict, data: bytes, filename: str, period: str, a
     rated_sheets = [sh for sh in parsed["sheets"] if any(has_ratings(r) for r in sh["raters"])]
     preview = {"period": period, "departments_rated": len(rated_sheets), "ratings_found": rated,
                "not_rated": [sh["receiver"] for sh in parsed["sheets"] if sh not in rated_sheets],
-               "unknown_departments": unknown, "replaces_existing": bool(existing),
+               "unknown_departments": unknown, "skipping_unknown": bool(skip_unknown and unknown),
+               "replaces_existing": bool(existing),
                "sheets": [{"department": sh["receiver"], "raters": [r["name"] for r in sh["raters"] if has_ratings(r)]}
                           for sh in rated_sheets]}
     if not apply:
         return preview
-    if unknown:
+    if unknown and not skip_unknown:
         raise HTTPException(status_code=422,
                             detail="These departments are not in the department list: " + ", ".join(unknown)
-                            + ". Correct the names in the file (or add the department in HRMS) and import again.")
+                            + ". Correct the names in the file (or add the department in HRMS), or import without them.")
     if not rated:
         raise HTTPException(status_code=422, detail="The file has no ratings (1–5) to import.")
 

@@ -26,14 +26,15 @@ const IdfImportDialog = ({ companyId, onClose, onDone }) => {
   const [preview, setPreview] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
+  const [skipUnknown, setSkipUnknown] = useState(false);   // import without departments not in the list
 
-  const reset = () => { setPreview(null); setError(''); };
-  const run = async (apply) => {
+  const reset = () => { setPreview(null); setError(''); setSkipUnknown(false); };
+  const run = async (apply, skip = skipUnknown) => {
     if (!file) { setError('Choose the report file.'); return; }
     if (!/^\d{4}-\d{2}$/.test(period)) { setError('Choose the month this report is for.'); return; }
     setBusy(apply ? 'import' : 'preview'); setError('');
     try {
-      const { data } = await importIdfReport(file, period, apply, companyId);
+      const { data } = await importIdfReport(file, period, apply, companyId, skip);
       if (apply) {
         showSuccess(`${monthLabel(period)} feedback imported — ${data.ratings_imported} rating${data.ratings_imported === 1 ? '' : 's'}, ${data.actions_generated} action plan${data.actions_generated === 1 ? '' : 's'}.`);
         onDone(data.cycle_id);
@@ -48,7 +49,9 @@ const IdfImportDialog = ({ companyId, onClose, onDone }) => {
     }
   };
 
-  const blocked = !!preview?.unknown_departments?.length;
+  const blocked = !!preview?.unknown_departments?.length && !preview?.skipping_unknown;
+  // Ticking / unticking re-reads the file so the counts show what will really be imported.
+  const toggleSkip = (on) => { setSkipUnknown(on); run(false, on); };
   return createPortal(
     <div className="fixed inset-0 z-[300] bg-black/40 flex items-center justify-center p-4" onClick={onClose}>
       <div onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true"
@@ -96,14 +99,27 @@ const IdfImportDialog = ({ companyId, onClose, onDone }) => {
                   No ratings (skipped): <b className="text-[var(--text-main)]">{preview.not_rated.join(', ')}</b>
                 </p>
               )}
-              {blocked ? (
-                <p className="flex items-start gap-1.5 rounded-lg bg-[var(--accent-red-bg)] px-3 py-2 text-[12px] font-semibold text-[var(--accent-red)]">
-                  <AlertTriangle size={14} className="mt-0.5 shrink-0" />
-                  Not in the department list: {preview.unknown_departments.join(', ')}. Correct the names in the file (or add the department in HRMS) and preview again.
-                </p>
-              ) : (
+              {!!preview.unknown_departments?.length && (
+                <div className={`rounded-lg px-3 py-2 text-[12px] font-semibold ${blocked ? 'bg-[var(--accent-red-bg)] text-[var(--accent-red)]' : 'bg-[var(--accent-yellow-bg)] text-[var(--accent-orange)]'}`}>
+                  <p className="flex items-start gap-1.5">
+                    <AlertTriangle size={14} className="mt-0.5 shrink-0" />
+                    <span>
+                      Not in the department list: <b>{preview.unknown_departments.join(', ')}</b>.{' '}
+                      {blocked ? 'Correct the names in the file (or add the department in HRMS) and preview again — or import without them.'
+                        : 'These are left out — their sheets and rating columns are not imported.'}
+                    </span>
+                  </p>
+                  <label className="mt-1.5 flex items-center gap-2 cursor-pointer text-[var(--text-main)]">
+                    <input type="checkbox" className="h-4 w-4 accent-[var(--accent-indigo)]" checked={skipUnknown} disabled={!!busy}
+                      onChange={(e) => toggleSkip(e.target.checked)} />
+                    Import without them
+                  </label>
+                </div>
+              )}
+              {blocked ? null : (
                 <p className="flex items-start gap-1.5 text-[12px] font-semibold text-[var(--accent-green)]">
-                  <CheckCircle2 size={14} className="mt-0.5 shrink-0" /> Every department matches — ready to import.
+                  <CheckCircle2 size={14} className="mt-0.5 shrink-0" />
+                  {preview.skipping_unknown ? 'Every other department matches — ready to import.' : 'Every department matches — ready to import.'}
                 </p>
               )}
               {preview.replaces_existing && (

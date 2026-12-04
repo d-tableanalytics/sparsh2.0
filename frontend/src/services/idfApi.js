@@ -49,12 +49,13 @@ export const getIdfDashboard = (cycleId, companyId) =>
 export const downloadIdfReport = (cycleId, kind, companyId) =>
   api.get(`/idf/reports/${cycleId}/${kind}`, { responseType: 'blob', ...co(companyId) });
 // Dashboard ▸ Import a compiled feedback report as a month's results (apply=false previews).
-export const importIdfReport = (file, period, apply, companyId) => {
+export const importIdfReport = (file, period, apply, companyId, skipUnknown = false) => {
   const fd = new FormData();
   fd.append('file', file);
   fd.append('period', period);
   fd.append('apply', apply ? 'true' : 'false');
   if (companyId) fd.append('company_id', companyId);
+  if (skipUnknown) fd.append('skip_unknown', 'true');
   return api.post('/idf/import', fd, { headers: { 'Content-Type': 'multipart/form-data' } });
 };
 

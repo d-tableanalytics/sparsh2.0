@@ -195,7 +195,7 @@ const IdfDashboard = () => {
       <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-indigo)] text-white"><ShieldCheck size={19} /></span>
       <div className="mr-auto min-w-0">
         <h1 className="text-[17px] font-black leading-tight text-[var(--text-main)]">Inter-Departmental Feedback</h1>
-        <p className="text-[11.5px] text-[var(--text-muted)]">{staff ? 'Management dashboard — Sparsh Admin view' : 'Management dashboard — confidential, MD only'}</p>
+        <p className="text-[11.5px] text-[var(--text-muted)]">{staff ? 'Management dashboard — Sparsh Admin view' : 'Management dashboard — confidential, MD and Client Admin'}</p>
       </div>
       {staff && <CompanyPicker value={companyId} onChange={pickCompany} className="w-full sm:w-56 font-bold" />}
       {r && (

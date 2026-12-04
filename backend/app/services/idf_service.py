@@ -127,11 +127,14 @@ async def company_people(company_id: str) -> List[dict]:
 
 
 async def company_mds(company_id: str) -> List[dict]:
-    return [u for u in await company_people(company_id) if _gov(u) == "MD"]
+    return [u for u in await company_people(company_id) if is_md(u)]
 
 
 def is_md(user: dict) -> bool:
-    return _gov(user) == "MD"
+    """MD: the governance role MD — or, with no governance role set, MD picked in Team's
+    "Governance Role" dropdown (stored in `department`), the same fallback as HOD and HR."""
+    gov = _gov(user)
+    return gov == "MD" or (not gov and str(user.get("department") or "").strip().upper() == "MD")
 
 
 def _is_staff_admin(user: dict) -> bool:
@@ -140,7 +143,7 @@ def _is_staff_admin(user: dict) -> bool:
 
 def _is_manager_in_company(user: dict) -> bool:
     """HR / Admin of the company (and the MD, who may do everything)."""
-    return _gov(user) == "MD" or is_hr(user) or (user.get("role") or "").lower() == "clientadmin"
+    return is_md(user) or is_hr(user) or (user.get("role") or "").lower() == "clientadmin"
 
 
 async def _company_for(user: dict, company_id: Optional[str]) -> str:
@@ -165,19 +168,25 @@ async def assert_manager(user: dict, company_id: Optional[str]) -> str:
 
 
 async def assert_md(user: dict, company_id: Optional[str] = None) -> str:
-    """The gate in front of feedback CONTENT, scores and reports: the company MD — and the Sparsh
-    Super Admin / Admin, who may open any company's (they name it)."""
+    """The gate in front of feedback CONTENT, scores and reports (Dashboard, its Download and
+    Import): the company MD and the company's Client Admin — and the Sparsh Super Admin / Admin,
+    who may open any company's (they name it)."""
     if _is_staff_admin(user):
         if not company_id:
             raise HTTPException(status_code=400, detail="Choose a company.")
         return str(company_id)
-    if not is_md(user):
+    if not can_view_dashboard(user):
         raise HTTPException(status_code=403,
-                            detail="The Inter-Departmental Feedback dashboard and reports are for the MD only.")
+                            detail="The Inter-Departmental Feedback dashboard and reports are for the MD and the Client Admin.")
     cid = await user_company_id(user)
     if not cid:
-        raise HTTPException(status_code=403, detail="The dashboard and reports are for the MD only.")
+        raise HTTPException(status_code=403, detail="The dashboard and reports are for the MD and the Client Admin.")
     return cid
+
+
+def can_view_dashboard(user: dict) -> bool:
+    """Client side: the company MD (governance role) and the Client Admin."""
+    return is_md(user) or (user.get("role") or "").lower() == "clientadmin"
 
 
 async def audit(company_id: str, user: Optional[dict], action: str, detail: dict) -> None:
@@ -341,6 +350,8 @@ async def access(user: dict) -> dict:
     return {
         "is_hod": is_hod,
         "is_md": is_md(user) and bool(cid),
+        # Dashboard tab: the MD, the Client Admin, and the Sparsh Super Admin / Admin.
+        "can_view_dashboard": staff_admin or (bool(cid) and can_view_dashboard(user)),
         "can_manage": staff_admin or (bool(cid) and _is_manager_in_company(user)),
         "has_actions": has_actions,
         "is_coordinator": staff_admin,            # TPS Coordinator (Sparsh): monitors action plans
