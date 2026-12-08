@@ -15,6 +15,13 @@ import { CompanyPicker } from './IdfBits';
    department reviews which is chosen when a cycle is started (Feedback Cycles ▸ Start cycle).
    ───────────────────────────────────────────────────────────── */
 
+const DEPT_REPORT_DEFAULTS = { hod_rater_names: true, hod_rank: true, hod_given: true };
+const DEPT_REPORT_OPTIONS = [
+  ['hod_rater_names', 'Show who rated them', 'Off: the rating departments appear as "Department A", "Department B"…'],
+  ['hod_rank', 'Show their rank', 'Off: only the company average is shown, not "3rd of 7".'],
+  ['hod_given', 'Show the feedback they gave', 'Their own ratings of other departments, and what those departments did about it.'],
+];
+
 const IdfSetup = () => {
   const { user } = useAuth();
   const { showSuccess, showError } = useNotification();
@@ -27,6 +34,7 @@ const IdfSetup = () => {
   const [needComment, setNeedComment] = useState([1, 2, 5]);
   const [meeting, setMeeting] = useState({ time: '11:00', duration: 60, days_after: 3, mode: 'online', link: '', venue: '' });
   const [labels, setLabels] = useState(['Poor', 'Below Average', 'Average', 'Good', 'Excellent']);
+  const [deptReport, setDeptReport] = useState(DEPT_REPORT_DEFAULTS);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -40,6 +48,7 @@ const IdfSetup = () => {
     setNeedComment(s.comment_required_for || [1, 2, 5]);
     setMeeting({ ...{ time: '11:00', duration: 60, days_after: 3, mode: 'online', link: '', venue: '' }, ...(s.meeting || {}) });
     setLabels(s.rating_labels?.length === 5 ? s.rating_labels : ['Poor', 'Below Average', 'Average', 'Good', 'Excellent']);
+    setDeptReport({ ...DEPT_REPORT_DEFAULTS, ...(s.dept_report || {}) });
   };
 
   const load = useCallback(async () => {
@@ -64,6 +73,7 @@ const IdfSetup = () => {
         parameters: params, deadline_days: Number(deadlineDays),
         reminder_days_before: Number(beforeDays), comment_required_for: needComment, rating_labels: labels,
         meeting: { ...meeting, duration: Number(meeting.duration), days_after: Number(meeting.days_after) },
+        dept_report: deptReport,
       }, cid);
       apply(data);
       showSuccess('Setup saved.');
@@ -186,6 +196,28 @@ const IdfSetup = () => {
                 <input className={`${FIELD} w-full`} placeholder="e.g. Conference room 1" value={meeting.venue}
                   onChange={(e) => setMeeting({ ...meeting, venue: e.target.value })} />
               </label>
+            </div>
+          </div>
+
+          <div className={`${CARD} p-4 space-y-3`}>
+            <div>
+              <h3 className="text-[14px] font-black text-[var(--text-main)]">Department report (what an HOD sees)</h3>
+              <p className="text-[11.5px] text-[var(--text-muted)]">
+                Each HOD sees their own department&apos;s results once a cycle is completed, never another department&apos;s scores.
+                The MD always sees every department in full. HR sees submission status only.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-2.5">
+              {DEPT_REPORT_OPTIONS.map(([k, title, hint]) => (
+                <label key={k} className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-[var(--border)] bg-[var(--input-bg)] px-3 py-2.5">
+                  <input type="checkbox" className="mt-0.5 accent-[var(--accent-indigo)]" checked={!!deptReport[k]}
+                    onChange={(e) => setDeptReport((d) => ({ ...d, [k]: e.target.checked }))} />
+                  <span>
+                    <span className="block text-[12.5px] font-bold text-[var(--text-main)]">{title}</span>
+                    <span className="block text-[11px] text-[var(--text-muted)]">{hint}</span>
+                  </span>
+                </label>
+              ))}
             </div>
           </div>
 

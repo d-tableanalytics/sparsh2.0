@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { MessageSquareReply, X, Plus, Trash2, ThumbsUp, Wrench, CheckCircle2, AlertTriangle, Inbox } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { BarChart3, MessageSquareReply, X, Plus, Trash2, ThumbsUp, Wrench, CheckCircle2, AlertTriangle, Inbox } from 'lucide-react';
 import { useNotification } from '../../context/NotificationContext';
 import { getIdfResponses, submitIdfResponse } from '../../services/idfApi';
 import { CARD, FIELD, day, dayTime, monthLabel } from './idfKit';
@@ -109,6 +110,7 @@ const AnswerDialog = ({ r, onClose, onSaved }) => {
 };
 
 const IdfYouSaid = () => {
+  const navigate = useNavigate();
   const [data, setData] = useState(null);
   const [open, setOpen] = useState(null);
   const load = useCallback(async () => {
@@ -154,6 +156,11 @@ const IdfYouSaid = () => {
                     ? 'px-3 py-1.5 rounded-lg border border-[var(--border)] text-[12px] font-bold text-[var(--accent-indigo)] hover:bg-[var(--accent-indigo-bg)]'
                     : 'px-3.5 py-1.5 rounded-lg bg-[var(--accent-indigo)] text-white text-[12px] font-black hover:opacity-90'}>
                   {r.status === 'Submitted' ? 'View / update' : 'Answer the raters'}
+                </button>
+                <button type="button" title={`${r.department}'s full report`}
+                  onClick={() => navigate(`/idf/department/${r.department_id}?cycle=${r.cycle_id}`)}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[var(--border)] text-[12px] font-bold text-[var(--text-muted)] hover:text-[var(--accent-indigo)] hover:bg-[var(--accent-indigo-bg)]">
+                  <BarChart3 size={13} /> Full report
                 </button>
               </li>
             ))}

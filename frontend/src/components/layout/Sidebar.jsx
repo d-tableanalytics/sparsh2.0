@@ -161,6 +161,11 @@ const Sidebar = ({ isMobileOpen, setIsMobileOpen, onWidthChange }) => {
     ...(idfAccess.is_hod ? [{ name: 'My Feedback Forms', path: '/idf/forms', icon: ClipboardCheck }] : []),
     // Dashboard: the company MD, and the Sparsh Super Admin / Admin (any company, picked on the page).
     ...(idfAccess.is_md || idfAccess.is_coordinator ? [{ name: 'Dashboard', path: '/idf/dashboard', icon: ShieldCheck }] : []),
+    // Department Report: the MD / Sparsh Admin open any department; an HOD their own.
+    ...(idfAccess.can_dept_report ? [{
+      name: idfAccess.is_md || idfAccess.is_coordinator ? 'Department Reports' : 'My Department Report',
+      path: '/idf/department', icon: Building2,
+    }] : []),
     // Action plans: the MD and the TPS Coordinator see all; an action owner sees their own.
     ...(idfAccess.is_md || idfAccess.is_coordinator
       ? [{ name: 'Action Plans', path: '/idf/actions', icon: ListChecks }]

@@ -92,3 +92,6 @@ var/uploads/
 # SSH / private keys
 *.pem
 *.key
+
+# Local UI prototypes (sample data, not part of the app)
+prototypes/

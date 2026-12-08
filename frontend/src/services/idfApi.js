@@ -58,6 +58,16 @@ export const importIdfReport = (file, period, apply, companyId) => {
   return api.post('/idf/import', fd, { headers: { 'Content-Type': 'multipart/form-data' } });
 };
 
+// Department Report: one department's full results. MD / Sparsh Admin open any department;
+// an HOD only their own (completed cycles). The server cuts the payload to what the caller may see.
+const deptParams = ({ deptId, cycleId, companyId }) => ({
+  dept_id: deptId, ...(cycleId ? { cycle_id: cycleId } : {}), ...(companyId ? { company_id: companyId } : {}),
+});
+export const getIdfDeptReportOptions = (companyId) => api.get('/idf/department-report/options', co(companyId));
+export const getIdfDeptReport = (args) => api.get('/idf/department-report', { params: deptParams(args) });
+export const downloadIdfDeptReport = (args) =>
+  api.get('/idf/department-report/pdf', { params: deptParams(args), responseType: 'blob' });
+
 // "You said, we did" (Standard Approach: close the loop within 15 days of results).
 export const getIdfResponses = (companyId) => api.get('/idf/responses', co(companyId));
 export const submitIdfResponse = (id, payload) => api.post(`/idf/responses/${id}`, payload);

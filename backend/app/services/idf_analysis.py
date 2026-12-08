@@ -552,6 +552,7 @@ async def md_dashboard(user: dict, cycle_id: Optional[str], company_id: Optional
     stage_ = (result.get("company") or {}).get("stage")
     return {"cycles": [{"id": str(c["_id"]), "name": c.get("name"), "period": c.get("period"),
                         "status": c.get("status"), "source": c.get("source"),
+                        "cycle_type": c.get("cycle_type") or "regular",
                         "report_sent_at": c.get("report_sent_at")} for c in cycles],
             "result": result, "trend": trend, "actions": acts,
             "leadership_focus": P.LEADERSHIP_FOCUS.get(stage_), "no_retaliation": P.NO_RETALIATION,
