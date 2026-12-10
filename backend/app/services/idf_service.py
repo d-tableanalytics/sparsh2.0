@@ -260,6 +260,8 @@ async def settings(company_id: str) -> dict:
         "rating_labels": doc.get("rating_labels") or [RATING_LABELS[i] for i in range(1, 6)],
         # Setup ▸ Results meeting (time, length, days after results, type, link, venue).
         "meeting": _process().meeting_settings(doc),
+        # Setup ▸ Department report: what an HOD sees in their own department's report.
+        "dept_report": _dept_report().clean_settings(doc.get("dept_report")),
     }
 
 
@@ -282,6 +284,7 @@ async def get_setup(user: dict, company_id: Optional[str]) -> dict:
         "comment_required_for": st["comment_required_for"],
         "rating_labels": st["rating_labels"],
         "meeting": st["meeting"],
+        "dept_report": st["dept_report"],
         "has_cycles": bool(await get_collection(COLL_CYCLES).find_one(
             {"company_id": cid, "status": CYCLE_COMPLETED}, {"_id": 1})),
         "md_count": len(mds), "md_names": [_name(u) for u in mds],
@@ -317,6 +320,8 @@ async def save_setup(user: dict, company_id: Optional[str], payload: dict) -> di
         {"company_id": cid},
         {"$set": {"company_id": cid, "parameters": params, "rating_labels": labels,
                   "meeting": _process().clean_meeting_settings(payload.get("meeting") or (await settings(cid))["meeting"]),
+                  "dept_report": _dept_report().clean_settings(payload["dept_report"] if isinstance(
+                      payload.get("dept_report"), dict) else (await settings(cid))["dept_report"]),
                   "deadline_days": deadline_days, "reminder_days_before": before,
                   "comment_required_for": req, "updated_at": now, "updated_by": str(user.get("_id") or "")},
          "$setOnInsert": {"created_at": now}}, upsert=True)
@@ -346,6 +351,8 @@ async def access(user: dict) -> dict:
         "is_coordinator": staff_admin,            # TPS Coordinator (Sparsh): monitors action plans
         "can_raise": bool(cid) or staff_admin,    # the open feedback channel — anyone can raise an issue
         "can_delete": can_delete(user),           # MD, Client Admin, Super Admin
+        # Department Report: the MD / Sparsh Admin (any department), an HOD (their own only).
+        "can_dept_report": staff_admin or (is_md(user) and bool(cid)) or bool(mine),
     }
 
 
@@ -799,6 +806,12 @@ def _process():
     """The standard-process module (imported lazily: it imports this one)."""
     from app.services import idf_process
     return idf_process
+
+
+def _dept_report():
+    """The Department Report module (imported lazily: it imports this one)."""
+    from app.services import idf_dept_report
+    return idf_dept_report
 
 
 def _pair_status(p: dict, deadline: str) -> str:

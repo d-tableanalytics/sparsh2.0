@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ShieldCheck, RefreshCw, Download, Upload, FileSpreadsheet, FileText, AlertTriangle, ChevronDown, TrendingUp, TrendingDown,
-  CheckCircle2, CircleDot, BellRing, ArrowRight, ThumbsUp, Wrench, MessageSquare,
+  CheckCircle2, CircleDot, BellRing, ArrowRight, ChevronRight, ThumbsUp, Wrench, MessageSquare,
   Compass, ShieldHalf, MessageSquareReply, Megaphone, CalendarCheck,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
@@ -128,9 +128,17 @@ const IdfDashboard = () => {
   const navigate = useNavigate();
   const { showError } = useNotification();
   const staff = isStaffAdmin(user);
-  const [companyId, setCompanyId] = useState('');
+  // Coming back from a Department Report (?company=&cycle=) reopens the same company and cycle.
+  const [sp] = useSearchParams();
+  const [companyId, setCompanyId] = useState(() => (staff ? sp.get('company') || '' : ''));
   const cid = staff ? companyId : undefined;
-  const [cycleId, setCycleId] = useState('');
+  const [cycleId, setCycleId] = useState(() => sp.get('cycle') || '');
+  // Drill-down: a department's full report for the cycle on screen.
+  const openDept = (id) => {
+    if (!id) return;
+    const q = new URLSearchParams({ ...(cycleId ? { cycle: cycleId } : {}), ...(staff && companyId ? { company: companyId } : {}) });
+    navigate(`/idf/department/${id}?${q}`);
+  };
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -277,7 +285,9 @@ const IdfDashboard = () => {
                 {ranked.map((d) => {
                   const b = d.band || bandOf(d.pct);
                   return (
-                    <li key={d.id} className="flex items-center gap-3 px-4 py-2">
+                    <li key={d.id} role="button" tabIndex={0} title={`Open ${d.name}'s full report`}
+                      onClick={() => openDept(d.id)} onKeyDown={(e) => { if (e.key === 'Enter') openDept(d.id); }}
+                      className="flex cursor-pointer items-center gap-3 px-4 py-2 hover:bg-[var(--input-bg)]">
                       <span className="w-36 min-w-0">
                         <span className="block truncate text-[12.5px] font-bold text-[var(--text-main)]" title={d.name}>{d.name}</span>
                         <span className="block text-[10.5px] font-semibold text-[var(--text-muted)]">{d.stage || '—'}</span>
@@ -287,6 +297,7 @@ const IdfDashboard = () => {
                       </div>
                       <span className="w-12 text-right text-[12.5px] font-black tabular-nums" style={{ color: b ? BAND_STYLE[b].c : 'var(--text-muted)' }}>{pctText(d.pct)}</span>
                       <Change value={d.change} dropped={d.dropped} />
+                      <ChevronRight size={14} className="shrink-0 text-[var(--accent-indigo)]" />
                     </li>
                   );
                 })}
@@ -304,7 +315,10 @@ const IdfDashboard = () => {
                   <tbody>
                     {ranked.map((d) => (
                       <tr key={d.id} className="border-b border-[var(--border)] last:border-0">
-                        <td className="pl-4 pr-2 py-1 text-[12px] font-bold text-[var(--text-main)] whitespace-nowrap">{d.name}</td>
+                        <td className="pl-4 pr-2 py-1 text-[12px] font-bold whitespace-nowrap">
+                          <button type="button" onClick={() => openDept(d.id)} title={`Open ${d.name}'s full report`}
+                            className="font-bold text-[var(--accent-indigo)] hover:underline">{d.name}</button>
+                        </td>
                         {matrix.givers.map((g) => <ScoreCell key={g} pct={matrix.cell[`${d.name}|${g}`]} />)}
                         <ScoreCell pct={d.pct} strong />
                       </tr>
@@ -354,7 +368,9 @@ const IdfDashboard = () => {
             {right === 'attention' && (r.hotspots.length ? (
               <ul className="divide-y divide-[var(--border)]">
                 {[...r.hotspots].sort((a, b) => a.pct - b.pct).map((h) => (
-                  <li key={`${h.from}>${h.to}`} className="flex items-center justify-between gap-3 px-4 py-2.5">
+                  <li key={`${h.from}>${h.to}`} role="button" tabIndex={0} title={`Open ${h.to}'s full report`}
+                    onClick={() => openDept(h.to_id)} onKeyDown={(e) => { if (e.key === 'Enter') openDept(h.to_id); }}
+                    className="flex cursor-pointer items-center justify-between gap-3 px-4 py-2.5 hover:bg-[var(--input-bg)]">
                     <span className="min-w-0">
                       <span className="block truncate text-[12.5px] font-bold text-[var(--text-main)]">{h.from} → {h.to}</span>
                       <span className="block truncate text-[11px] text-[var(--text-muted)]">Red repair{h.weakest ? ` · weakest: ${h.weakest}` : ''}</span>

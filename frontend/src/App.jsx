@@ -38,6 +38,7 @@ import IRMPage from './pages/IRM/IRMPage';
 import IRMSetup from './pages/IRM/IRMSetup';
 import IdfForms from './features/idf/IdfForms';
 import IdfDashboard from './features/idf/IdfDashboard';
+import IdfDeptReport from './features/idf/IdfDeptReport';
 import IdfCycles from './features/idf/IdfCycles';
 import IdfSetup from './features/idf/IdfSetup';
 import IdfActions from './features/idf/IdfActions';
@@ -319,6 +320,8 @@ const AppRoutes = () => {
       {/* The personal link emailed to each HOD — log in if needed, then straight to that form. */}
       <Route path="/idf/f/:token" element={<PrivateRoute hideLayout><IdfLinkForm /></PrivateRoute>} />
       <Route path="/idf/dashboard" element={<PrivateRoute><IdfDashboard /></PrivateRoute>} />
+      <Route path="/idf/department" element={<PrivateRoute><IdfDeptReport /></PrivateRoute>} />
+      <Route path="/idf/department/:deptId" element={<PrivateRoute><IdfDeptReport /></PrivateRoute>} />
       <Route path="/idf/feedback" element={<Navigate to="/idf/dashboard" replace />} />
       <Route path="/idf/cycles" element={<PrivateRoute><IdfCycles /></PrivateRoute>} />
       <Route path="/idf/form-links" element={<PrivateRoute><IdfFormLinks /></PrivateRoute>} />

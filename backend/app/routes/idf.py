@@ -8,6 +8,7 @@
   POST /idf/cycles/{id}/cancel
   GET  /idf/my-forms, POST /idf/submit      the HOD's forms for the open cycle
   GET  /idf/dashboard                       the complete management dashboard — MD only
+  GET  /idf/department-report[/options|/pdf] one department's results — MD / Sparsh Admin any, HOD own
   GET  /idf/reports/{cycle_id}/{kind}       compiled | analysis | pdf — MD only
   GET  /idf/actions, PATCH /idf/actions/{id} action plans — MD, TPS Coordinator, owners (their own)
 """
@@ -228,6 +229,31 @@ async def idf_dashboard(cycle_id: Optional[str] = Query(None), company_id: Optio
                         current_user: dict = Depends(get_current_user)):
     """The MD's dashboard — also the Sparsh Super Admin / Admin's, for the company they pick."""
     return await analysis.md_dashboard(current_user, cycle_id, company_id)
+
+
+@router.get("/department-report/options")
+async def idf_dept_report_options(company_id: Optional[str] = Query(None), current_user: dict = Depends(get_current_user)):
+    """Department Report: the departments and cycles the caller may open (MD / Sparsh Admin: all; HOD: own)."""
+    from app.services import idf_dept_report
+    return await idf_dept_report.report_options(current_user, company_id)
+
+
+@router.get("/department-report")
+async def idf_dept_report(dept_id: str = Query(...), cycle_id: Optional[str] = Query(None),
+                          company_id: Optional[str] = Query(None), current_user: dict = Depends(get_current_user)):
+    """One department's full results for one cycle — scoped to what the caller may see."""
+    from app.services import idf_dept_report
+    return await idf_dept_report.department_report(current_user, dept_id, cycle_id, company_id)
+
+
+@router.get("/department-report/pdf")
+async def idf_dept_report_pdf(dept_id: str = Query(...), cycle_id: Optional[str] = Query(None),
+                              company_id: Optional[str] = Query(None), current_user: dict = Depends(get_current_user)):
+    from app.services import idf_dept_report
+    fname, data = await idf_dept_report.department_pdf(current_user, dept_id, cycle_id, company_id)
+    return StreamingResponse(io.BytesIO(data), media_type="application/pdf",
+                             headers={"Content-Disposition": f'attachment; filename="{fname}"',
+                                      "Cache-Control": "no-store"})
 
 
 @router.get("/reports/{cycle_id}/{kind}")
