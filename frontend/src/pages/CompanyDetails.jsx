@@ -416,6 +416,18 @@ const CompanyDetails = () => {
     }
   };
 
+  // TPSC (Team Productivity Score Card) — opt-in per company, Admin / Super Admin only.
+  const handleToggleTpsc = async () => {
+    const next = !(company.tpsc_enabled ?? false);
+    try {
+      await api.patch(`/companies/${companyId}/tpsc-access`, { enabled: next });
+      setCompany(prev => ({ ...prev, tpsc_enabled: next }));
+      showSuccess(`TPSC ${next ? 'enabled' : 'disabled'} for ${company.name}`);
+    } catch (err) {
+      showError(err.response?.data?.detail || 'Failed to update TPSC access');
+    }
+  };
+
   // Task Management (Delegation) — opt-in per company; absent flag means OFF. Gates the
   // Task Management sidebar module for this company's client-side users.
   const handleToggleDelegation = async () => {
@@ -569,6 +581,15 @@ const CompanyDetails = () => {
               enabled={company.tpms_enabled ?? false}
               onToggle={handleToggleTpms}
               title="Toggle whether this company can access the TPMS module"
+            />
+          )}
+          {/* TPSC access — same rule as TPMS: Admin / Super Admin, off by default. */}
+          {isTpmsToggler && (
+            <ModuleToggle
+              label="TPSC"
+              enabled={company.tpsc_enabled ?? false}
+              onToggle={handleToggleTpsc}
+              title="Toggle whether this company can access the Team Productivity Score Card"
             />
           )}
           {/* Task Management (Delegation) module access. Off by default: a company stays

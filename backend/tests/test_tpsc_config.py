@@ -233,6 +233,10 @@ async def main():
     check("setup sees only that company's departments", {x["id"] for x in deps} == set(A.values()))
     deps = (await T.get_departments(CA, MD_B))["departments"]
     check("a client MD asking for another company gets their own", {x["id"] for x in deps} == set(B.values()))
+    ppl = (await T.get_people(CA, SUPER))["people"]
+    check("people list: the company's active users only, sorted",
+          {p["name"] for p in ppl} == {"Md Alpha", "Tool Head", "Trainer"} and ppl == sorted(ppl, key=lambda p: p["name"].lower()))
+    await refused("HOD listing people", T.get_people(None, HOD), 403)
     actions = [a["action"] for a in store["tpsc_audit"].docs]
     for a in ("config_draft_created", "config_draft_saved", "config_activated",
               "config_draft_discarded", "template_created", "template_deleted"):

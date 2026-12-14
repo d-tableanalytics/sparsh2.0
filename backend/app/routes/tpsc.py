@@ -56,6 +56,27 @@ async def get_departments(company_id: Optional[str] = None,
     return {"departments": await company_departments(flags["company_id"])}
 
 
+@router.get("/people")
+async def get_people(company_id: Optional[str] = None,
+                     current_user: dict = Depends(get_current_user)):
+    """Active people of the company, for assigning metrics to entry users."""
+    flags = await tpsc_access.require(current_user, company_id, "can_configure")
+    people = []
+    for coll in ("staff", "learners"):
+        rows = await get_collection(coll).find(
+            {"company_id": flags["company_id"], "is_active": {"$ne": False}},
+            {"full_name": 1, "first_name": 1, "last_name": 1, "email": 1, "department_name": 1,
+             "department_id": 1, "governance_role": 1, "designation": 1}).to_list(5000)
+        for u in rows:
+            name = (u.get("full_name") or " ".join(filter(None, [u.get("first_name"), u.get("last_name")])).strip()
+                    or u.get("email") or "Unknown")
+            people.append({"id": str(u["_id"]), "name": name, "email": u.get("email"),
+                           "department_id": u.get("department_id"), "department": u.get("department_name"),
+                           "governance_role": u.get("governance_role"), "designation": u.get("designation")})
+    people.sort(key=lambda p: p["name"].lower())
+    return {"people": people}
+
+
 # ─── Configuration ────────────────────────────────────────────
 @router.get("/config")
 async def get_config(company_id: Optional[str] = None, period: Optional[str] = None,
