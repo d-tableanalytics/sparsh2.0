@@ -65,8 +65,9 @@ const deptParams = ({ deptId, cycleId, companyId }) => ({
 });
 export const getIdfDeptReportOptions = (companyId) => api.get('/idf/department-report/options', co(companyId));
 export const getIdfDeptReport = (args) => api.get('/idf/department-report', { params: deptParams(args) });
-export const downloadIdfDeptReport = (args) =>
-  api.get('/idf/department-report/pdf', { params: deptParams(args), responseType: 'blob' });
+// format: 'pdf' | 'xlsx' | 'csv' — built from the same cut-down report the caller sees.
+export const downloadIdfDeptReport = (args, format = 'pdf') =>
+  api.get('/idf/department-report/export', { params: { ...deptParams(args), format }, responseType: 'blob' });
 
 // "You said, we did" (Standard Approach: close the loop within 15 days of results).
 export const getIdfResponses = (companyId) => api.get('/idf/responses', co(companyId));

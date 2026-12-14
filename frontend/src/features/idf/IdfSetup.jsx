@@ -15,9 +15,9 @@ import { CompanyPicker } from './IdfBits';
    department reviews which is chosen when a cycle is started (Feedback Cycles ▸ Start cycle).
    ───────────────────────────────────────────────────────────── */
 
-const DEPT_REPORT_DEFAULTS = { hod_rater_names: true, hod_rank: true, hod_given: true };
+// Who rated a department is never shown to its HOD (no switch): see the note in the card below.
+const DEPT_REPORT_DEFAULTS = { hod_rank: true, hod_given: true };
 const DEPT_REPORT_OPTIONS = [
-  ['hod_rater_names', 'Show who rated them', 'Off: the rating departments appear as "Department A", "Department B"…'],
   ['hod_rank', 'Show their rank', 'Off: only the company average is shown, not "3rd of 7".'],
   ['hod_given', 'Show the feedback they gave', 'Their own ratings of other departments, and what those departments did about it.'],
 ];
@@ -48,7 +48,7 @@ const IdfSetup = () => {
     setNeedComment(s.comment_required_for || [1, 2, 5]);
     setMeeting({ ...{ time: '11:00', duration: 60, days_after: 3, mode: 'online', link: '', venue: '' }, ...(s.meeting || {}) });
     setLabels(s.rating_labels?.length === 5 ? s.rating_labels : ['Poor', 'Below Average', 'Average', 'Good', 'Excellent']);
-    setDeptReport({ ...DEPT_REPORT_DEFAULTS, ...(s.dept_report || {}) });
+    setDeptReport({ hod_rank: s.dept_report?.hod_rank ?? true, hod_given: s.dept_report?.hod_given ?? true });
   };
 
   const load = useCallback(async () => {
@@ -206,8 +206,12 @@ const IdfSetup = () => {
                 Each HOD sees their own department&apos;s results once a cycle is completed, never another department&apos;s scores.
                 The MD always sees every department in full. HR sees submission status only.
               </p>
+              <p className="mt-1.5 text-[11.5px] font-semibold text-[var(--text-main)]">
+                Feedback is always anonymous: an HOD sees their own ratings and scores, never which department gave them
+                (shown as &quot;Department A&quot;, &quot;Department B&quot;…; with fewer than 3 rating departments, no rater-by-rater table).
+              </p>
             </div>
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
               {DEPT_REPORT_OPTIONS.map(([k, title, hint]) => (
                 <label key={k} className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-[var(--border)] bg-[var(--input-bg)] px-3 py-2.5">
                   <input type="checkbox" className="mt-0.5 accent-[var(--accent-indigo)]" checked={!!deptReport[k]}

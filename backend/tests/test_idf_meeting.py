@@ -152,16 +152,22 @@ async def main():
     grn = {**base, "_id": ObjectId(), "type": "Sustain", "band": "Green", "department": "Sales",
            "department_id": str(D["Sales"]), "feedback_from": None, "owner_user_id": str(HOD["Sales"]["_id"]), "target_date": soon}
     store["idf_actions"].docs.extend([red, amb, comp, grn])
-    pr = await M.get_action_meeting(HOD["HR"], None, str(red["_id"]))
+    # HR (who runs the process, and is not the rated department) gets the full proposal.
+    pr = await M.get_action_meeting(HRM, None, str(red["_id"]))
     inv = set(pr["proposal"]["invitee_ids"])
-    check("Red proposal: rated HOD + lowest rater's HOD + MD & HR, 60 min, before the deadline",
+    check("Red proposal (HR): rated HOD + lowest rater's HOD + MD & HR, 60 min, before the deadline",
           not pr["booked"] and inv == {str(HOD["HR"]["_id"]), str(HOD["Sales"]["_id"]), str(MD["_id"]), str(HRM["_id"])}
           and pr["proposal"]["duration"] == 60 and pr["proposal"]["date"] <= soon
-          and pr["proposal"]["title"] == "Repair meeting: Sales → HR")
-    pa = await M.get_action_meeting(HOD["Sales"], None, str(amb["_id"]))
-    check("Amber proposal: just the two HODs, 30 minutes",
+          and pr["proposal"]["title"] == "Repair meeting: HR")
+    # The rated HOD (the owner) is not told who gave the feedback: the rater is not pre-filled.
+    pr_own = await M.get_action_meeting(HOD["HR"], None, str(red["_id"]))
+    check("Red proposal (rated HOD): without the rater's HOD, and says so",
+          set(pr_own["proposal"]["invitee_ids"]) == {str(HOD["HR"]["_id"]), str(MD["_id"]), str(HRM["_id"])}
+          and pr_own["proposal"].get("rater_hidden") is True and "Sales" not in pr_own["proposal"]["title"])
+    pa = await M.get_action_meeting(MD, None, str(amb["_id"]))
+    check("Amber proposal (MD): just the two HODs, 30 minutes",
           set(pa["proposal"]["invitee_ids"]) == {str(HOD["Sales"]["_id"]), str(HOD["HR"]["_id"])}
-          and pa["proposal"]["duration"] == 30 and pa["proposal"]["title"] == "Interface meeting: HR → Sales")
+          and pa["proposal"]["duration"] == 30 and pa["proposal"]["title"] == "Interface meeting: Sales")
     pc = await M.get_action_meeting(MD, None, str(comp["_id"]))
     check("company below 60%: a company-wide repair session — MD, all HODs and HR",
           pc["proposal"]["title"].startswith("Company-wide repair session")
@@ -180,6 +186,11 @@ async def main():
           and red.get("meeting", {}).get("event_id") == str(ev2["_id"]))
     check("each invitee gets the invitation email",
           len([m for m in mails if m["slug"] == "idf_action_meeting_invite_email"]) == 4)
+    check("the event never names the rater", "Sales" not in ev2["title"] and "Sales" not in ev2["description"])
+    side = {str(HOD["HR"]["_id"])}
+    check("emails: the rated HOD reads 'A rating department'; HR and the MD read 'Sales'",
+          M._from_for(red, HOD["HR"], side) == "A rating department"
+          and M._from_for(red, HRM, side) == "Sales" and M._from_for(red, MD, side | {str(MD["_id"])}) == "Sales")
     o_hod = {x["id"]: x for x in (await M.meeting_options(HOD["HR"], None))["actions"]}
     o_hr = {x["id"]: x for x in (await M.meeting_options(HRM, None))["actions"]}
     check("Calendar ▸ Schedule Action Plan Meeting: an HOD picks from their department's Red / Amber actions",

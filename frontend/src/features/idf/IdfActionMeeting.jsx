@@ -78,6 +78,11 @@ const ScheduleDialog = ({ actionId, companyId, start, people, onClose, onSaved }
             <label className="space-y-1"><span className={LABEL}>Venue</span>
               <input className={`${FIELD} w-full`} placeholder="e.g. Conference room 1" value={f.venue} onChange={set('venue')} /></label>
           </div>
+          {start.rater_hidden && (
+            <p className="rounded-lg border border-[var(--border)] bg-[var(--input-bg)] px-3 py-2 text-[11.5px] text-[var(--text-muted)]">
+              Feedback stays anonymous: the rating department is not pre-filled here. HR or the MD invite them to the meeting.
+            </p>
+          )}
           <div className="space-y-1.5">
             <span className={LABEL}>Invitees ({ids.size})</span>
             <div className="max-h-44 overflow-y-auto rounded-lg border border-[var(--border)] divide-y divide-[var(--border)]">

@@ -115,6 +115,30 @@ def _valid(v) -> Optional[float]:
     return v if 1 <= v <= 5 else None
 
 
+def _num(v):
+    """A sum of ratings: 13.0 -> 13 (whole numbers stay whole), 12.5 stays."""
+    if v is None:
+        return None
+    v = round(float(v), 2)
+    return int(v) if v.is_integer() else v
+
+
+def _extremes(by_code: Dict[str, Optional[float]], pname: Dict[str, str], key=None) -> dict:
+    """The weakest and strongest parameters, ties included (in parameter order).
+
+    `key` turns a value into what is compared — the shown percentage for averages, so two
+    parameters that both show 76.7% are a tie. When every scored parameter is equal there is no
+    weakest or strongest: `all_equal` says so (the lists then hold every parameter)."""
+    key = key or (lambda v: v)
+    vals = {c: key(v) for c, v in by_code.items() if v is not None}
+    if not vals:
+        return {"weakest_params": [], "strongest_params": [], "all_equal": False}
+    lo, hi = min(vals.values()), max(vals.values())
+    return {"weakest_params": [pname.get(c, c) for c, v in vals.items() if v == lo],
+            "strongest_params": [pname.get(c, c) for c, v in vals.items() if v == hi],
+            "all_equal": lo == hi}
+
+
 async def submissions_for(cycle: dict) -> List[dict]:
     return await get_collection("idf_submissions").find({"cycle_id": str(cycle["_id"])}).to_list(5000)
 
@@ -130,10 +154,17 @@ def compute(cycle: dict, subs: List[dict], previous: Optional[dict] = None) -> d
         vals = {c: _valid((s.get("ratings") or {}).get(c)) for c in codes}
         rel_avg = _mean(vals.values())
         weakest = min((c for c in codes if vals[c] is not None), key=lambda c: vals[c], default=None)
+        valid = [v for v in vals.values() if v is not None]
+        ext = _extremes(vals, pname)
         rels.append({"from": s["giver_name"], "from_id": s["giver_dept_id"],
                      "to": s["receiver_name"], "to_id": s["receiver_dept_id"],
                      "ratings": vals, "avg": rel_avg, "pct": _pct(rel_avg), "band": band(_pct(rel_avg)),
-                     "weakest": pname.get(weakest) if weakest else None})
+                     "weakest": pname.get(weakest) if weakest else None,
+                     "strongest": ext["strongest_params"][0] if ext["strongest_params"] else None,
+                     **ext,
+                     # Total points this rater gave, out of 5 × the ratings it gave (N/A left out).
+                     "total": _num(sum(valid)) if valid else None, "count": len(valid),
+                     "max": len(valid) * 5})
         d = by_dept.setdefault(s["receiver_dept_id"], {"id": s["receiver_dept_id"], "name": s["receiver_name"],
                                                        "per_param": {c: [] for c in codes}, "all": [],
                                                        "raters": [], "strengths": [], "improvements": [],
@@ -166,13 +197,24 @@ def compute(cycle: dict, subs: List[dict], previous: Optional[dict] = None) -> d
         pct = _pct(overall)
         scored = [c for c in codes if param_avg[c] is not None]
         weakest = min(scored, key=lambda c: param_avg[c], default=None)
+        # Strongest: the first highest in parameter order (as the weakest is the first lowest).
+        strongest = max(scored, key=lambda c: (param_avg[c], -codes.index(c)), default=None)
+        ext = _extremes(param_avg, pname, key=_pct)
         lowest_rater = min((r for r in d["raters"] if r["avg"] is not None), key=lambda r: r["avg"], default=None)
         change = round(pct - prev_pct[d["id"]], 1) if pct is not None and prev_pct.get(d["id"]) is not None else None
         depts.append({"id": d["id"], "name": d["name"],
                       "param_avg": param_avg, "param_pct": {c: _pct(v) for c, v in param_avg.items()},
+                      # Totals: the points received per parameter and overall, and how many ratings.
+                      "param_total": {c: _num(sum(d["per_param"][c])) if d["per_param"][c] else None for c in codes},
+                      "param_count": {c: len(d["per_param"][c]) for c in codes},
+                      "total": _num(sum(d["all"])) if d["all"] else None, "count": len(d["all"]),
                       "avg": overall, "pct": pct, "band": band(pct), "stage": stage(band(pct)),
                       "weakest_param": pname.get(weakest) if weakest else None,
                       "weakest_param_pct": _pct(param_avg[weakest]) if weakest else None,
+                      "strongest_param": pname.get(strongest) if strongest else None,
+                      "strongest_param_pct": _pct(param_avg[strongest]) if strongest else None,
+                      "weakest_params": ext["weakest_params"], "strongest_params": ext["strongest_params"],
+                      "params_equal": ext["all_equal"],
                       "lowest_rater": lowest_rater["from"] if lowest_rater else None,
                       "lowest_rater_pct": lowest_rater["pct"] if lowest_rater else None,
                       "previous_pct": prev_pct.get(d["id"]), "change": change,
@@ -186,6 +228,8 @@ def compute(cycle: dict, subs: List[dict], previous: Optional[dict] = None) -> d
     company_avg = _mean([d["avg"] for d in scored])
     company_pct = _pct(company_avg)
     weakest_c = min((c for c in codes if company_param[c] is not None), key=lambda c: company_param[c], default=None)
+    strongest_c = max((c for c in codes if company_param[c] is not None),
+                      key=lambda c: (company_param[c], -codes.index(c)), default=None)
     hotspots = sorted([r for r in rels if r["pct"] is not None and r["pct"] < 60], key=lambda r: r["pct"])
     pairs = cycle.get("pairs") or []
     done = sum(1 for p in pairs if p.get("status") == "Completed")
@@ -199,7 +243,9 @@ def compute(cycle: dict, subs: List[dict], previous: Optional[dict] = None) -> d
                     "param_avg": company_param, "param_pct": {c: _pct(v) for c, v in company_param.items()},
                     "previous_pct": (previous or {}).get("company", {}).get("pct"),
                     "weakest_param": pname.get(weakest_c) if weakest_c else None,
-                    "weakest_param_pct": _pct(company_param[weakest_c]) if weakest_c else None},
+                    "weakest_param_pct": _pct(company_param[weakest_c]) if weakest_c else None,
+                    "strongest_param": pname.get(strongest_c) if strongest_c else None,
+                    "strongest_param_pct": _pct(company_param[strongest_c]) if strongest_c else None},
         "departments": depts,
         "highest": scored[0]["name"] if scored else None,
         "lowest": scored[-1]["name"] if scored else None,
@@ -355,6 +401,10 @@ async def list_actions(user: dict, company_id: Optional[str], filters: dict) -> 
             q[k] = str(filters[k])
     rows = await get_collection(COLL_ACTIONS).find(q).sort([("period", -1), ("band", 1)]).to_list(2000)
     out = [_action_out(a) for a in rows]
+    if role == "owner":
+        # The rated side (HOD / owner) never learns who gave the feedback: the rater's alias.
+        from app.services import idf_anon
+        out = await idf_anon.mask_actions_for_rated(out, {str(a["_id"]): a for a in rows})
     summary = {"open": sum(1 for a in out if a["status"] != "Closed"),
                "overdue": sum(1 for a in out if a["overdue"]),
                "review_due": sum(1 for a in out if a["review_due"]),
@@ -372,6 +422,9 @@ async def list_actions(user: dict, company_id: Optional[str], filters: dict) -> 
         cid = await user_company_id(user)
         mine = await _my_dept_ids(user, cid) if cid else set()
         if mine:
+            from app.services import idf_anon
+            from app.services.idf_service import departments
+            my_names = {d["name"] for d in await departments(cid) if d["id"] in mine}
             own_ids = {a["id"] for a in out}
             rated: Dict[str, set] = {}
             for c in await get_collection("idf_cycles").find({"company_id": cid}).to_list(500):
@@ -384,6 +437,9 @@ async def list_actions(user: dict, company_id: Optional[str], filters: dict) -> 
                     o = _action_out(a)
                     for k in ("current_score", "rescore_pct", "remarks"):       # scores stay with the MD
                         o.pop(k, None)
+                    # Our own feedback keeps our name; another rater's stays anonymous.
+                    if a.get("feedback_from") and a["feedback_from"] not in my_names:
+                        o = idf_anon.mask_action(o, a, idf_anon.GENERIC)
                     o["read_only"] = True
                     from_us.append(o)
     # A cycle still collecting feedback: action plans come only when every form is in — say so.
@@ -450,7 +506,12 @@ async def update_action(user: dict, company_id: Optional[str], action_id: str, p
                                     "status": updates.get("status", a.get("status"))}}
     await get_collection(COLL_ACTIONS).update_one({"_id": oid}, ops)
     await audit(a["company_id"], user, "action updated", {"action_id": action_id, "status": updates.get("status")})
-    return _action_out(await get_collection(COLL_ACTIONS).find_one({"_id": oid}))
+    fresh = await get_collection(COLL_ACTIONS).find_one({"_id": oid})
+    o = _action_out(fresh)
+    if role == "owner":
+        from app.services import idf_anon
+        o = (await idf_anon.mask_actions_for_rated([o], {o["id"]: fresh}))[0]
+    return o
 
 
 async def delete_action(user: dict, company_id: Optional[str], action_id: str) -> dict:

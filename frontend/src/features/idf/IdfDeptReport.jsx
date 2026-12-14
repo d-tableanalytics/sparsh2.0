@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   Building2, ArrowLeft, Download, RefreshCw, AlertTriangle, ThumbsUp, Wrench, MessageSquare, Compass,
-  ShieldHalf, Lock, Send, ArrowRight, MessageSquareReply, CheckCircle2,
+  ShieldHalf, Lock, Send, ArrowRight, MessageSquareReply, CheckCircle2, ChevronDown, FileText, FileSpreadsheet,
+  FileDown, EyeOff,
 } from 'lucide-react';
 import {
   LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, ReferenceArea, CartesianGrid,
@@ -18,10 +19,32 @@ import { BandChip, StatusChip, CompanyPicker } from './IdfBits';
 
    MD / Sparsh Admin: any department (opened from the dashboard or Department Reports), with a
    department picker. HOD: "My Department Report" — their own department only, completed
-   cycles only. The server sends only what the caller may see (rater names may be hidden as
-   "Department A/B…", rank and "feedback we gave" may be off — Setup ▸ Department report).
+   cycles only. The server sends only what the caller may see: an HOD never sees who rated
+   them ("Department A/B…", or no rater-by-rater table below 3 raters); rank and "feedback we
+   gave" may be off (Setup ▸ Department report). Downloads: PDF, Excel, CSV of the same report.
    URL: /idf/department/:deptId?cycle=<id>&company=<id, Sparsh Admin only>
    ───────────────────────────────────────────────────────────── */
+
+const FORMATS = [
+  ['pdf', 'PDF', 'Print-ready report', FileText],
+  ['xlsx', 'Excel', 'One sheet per section, numbers you can work with', FileSpreadsheet],
+  ['csv', 'CSV', 'Plain table file, opens anywhere', FileDown],
+];
+
+// "Planning · Coordination & Ownership", or "All parameters equal".
+const extremes = (names, allEqual) => (allEqual ? 'All parameters equal' : (names || []).join(' · ') || '—');
+const pts = (total, max) => (total == null ? '—' : `${total}/${max}`);
+
+// Weakest / strongest cell of the rater table: short names (as in the column headers), full on hover.
+const ExtCell = ({ names, allEqual, bold }) => {
+  const list = allEqual ? [] : (names || []).filter(Boolean);
+  const full = allEqual ? 'All parameters equal' : list.join(', ') || '—';
+  return (
+    <td className={`px-2 py-1.5 text-[11px] leading-snug text-[var(--text-muted)] min-w-[88px] max-w-[150px] ${bold ? 'font-bold' : ''}`} title={full}>
+      {allEqual ? 'All equal' : list.map((n) => n.split(' ')[0]).join(', ') || '—'}
+    </td>
+  );
+};
 
 const LBL = 'text-[10px] font-black uppercase tracking-wide text-[var(--text-muted)]';
 const TH = 'px-2 py-2 text-[10px] font-black uppercase tracking-wide text-[var(--text-muted)] whitespace-nowrap';
@@ -32,13 +55,17 @@ const shortMonth = (p) => {
   return y && m ? new Date(y, m - 1, 1).toLocaleDateString(undefined, { month: 'short', year: '2-digit' }) : p;
 };
 
-const Tile = ({ label, value, sub, color, subColor }) => (
-  <div className={`${CARD} min-w-0 px-3.5 py-2.5`}>
+const Tile = ({ label, value, sub, color, subColor, title }) => (
+  <div className={`${CARD} min-w-0 px-3.5 py-2.5`} title={title}>
     <p className={`${LBL} truncate`}>{label}</p>
     <p className="text-[21px] leading-tight font-black tabular-nums truncate" style={{ color: color || 'var(--text-main)' }}>{value}</p>
     <p className="text-[11px] font-semibold truncate" style={{ color: subColor || 'var(--text-muted)' }}>{sub || ' '}</p>
   </div>
 );
+
+const Tag = ({ kind }) => (kind === 'strongest'
+  ? <span className="rounded-full bg-[var(--accent-green-bg)] px-1.5 text-[10px] font-black text-[var(--accent-green)]">strongest</span>
+  : <span className="rounded-full bg-[var(--accent-red-bg)] px-1.5 text-[10px] font-black text-[var(--accent-red)]">weakest</span>);
 
 const Panel = ({ title, hint, children, className = '' }) => (
   <div className={`${CARD} overflow-hidden ${className}`}>
@@ -107,7 +134,22 @@ const IdfDeptReport = () => {
   const [error, setError] = useState(null);
   const [tab, setTab] = useState('feedback');
   const [rater, setRater] = useState('all');
-  const [downloading, setDownloading] = useState(false);
+  const [downloading, setDownloading] = useState(null);
+  // Download menu: its screen position (fixed), kept inside the window whatever the button's place.
+  const [menu, setMenu] = useState(null);
+  const MENU_W = 240;
+  const toggleMenu = (e) => {
+    if (menu) { setMenu(null); return; }
+    const r = e.currentTarget.getBoundingClientRect();
+    setMenu({ top: r.bottom + 6, left: Math.max(8, Math.min(r.right - MENU_W, window.innerWidth - MENU_W - 8)) });
+  };
+  useEffect(() => {
+    if (!menu) return undefined;
+    const close = () => setMenu(null);
+    window.addEventListener('resize', close);
+    window.addEventListener('scroll', close, true);
+    return () => { window.removeEventListener('resize', close); window.removeEventListener('scroll', close, true); };
+  }, [menu]);
 
   const open = useCallback((id, extra = {}) => {
     navigate(`/idf/department/${id}?${qs({ cycle: cycleId, company: companyId, ...extra })}`);
@@ -148,17 +190,20 @@ const IdfDeptReport = () => {
   const raterNames = useMemo(() => [...new Set((rep?.raters || []).map((r) => r.from))], [rep]);
   const pick = (arr) => (rater === 'all' ? arr : arr.filter((x) => x.from === rater));
   const openActions = (rep?.actions || []).filter((a) => a.status !== 'Closed').length;
-  const hotIn = (rep?.raters || []).filter((r) => r.pct < 60).length;
+  // Counted on the server (the rater rows may be withheld from an HOD).
+  const hotIn = rep?.red_relationships ?? (rep?.raters || []).filter((r) => r.pct < 60).length;
 
-  const download = async () => {
-    setDownloading(true);
+  const download = async (format) => {
+    setMenu(null);
+    setDownloading(format);
     try {
-      const res = await downloadIdfDeptReport({ deptId, cycleId: rep.cycle.id, companyId: companyId || undefined });
-      saveBlob(res.data, `Department_Report_${name.replace(/[^A-Za-z0-9]+/g, '_')}_${rep.cycle.period}.pdf`);
+      const res = await downloadIdfDeptReport({ deptId, cycleId: rep.cycle.id, companyId: companyId || undefined }, format);
+      const safe = name.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'Department';
+      saveBlob(res.data, `Department_Report_${safe}_${rep.cycle.period}.${format}`);
     } catch {
       showError('Could not download the report.');
     } finally {
-      setDownloading(false);
+      setDownloading(null);
     }
   };
 
@@ -180,7 +225,8 @@ const IdfDeptReport = () => {
           <p className="text-[11.5px] text-[var(--text-muted)]">
             {monthLabel(rep.cycle.period)}{rep.department.heads?.length ? ` · HOD ${rep.department.heads.join(', ')}` : ''}
             {` · rated by ${rep.raters_submitted} of ${rep.raters_total} departments`}
-            {rep.pending_raters?.length ? ` (${rep.pending_raters.join(', ')} did not submit)` : ''}
+            {rep.pending_raters?.length ? ` (${rep.pending_raters.join(', ')} did not submit)`
+              : rep.pending_count ? ` (${rep.pending_count} did not submit)` : ''}
           </p>
         )}
       </div>
@@ -215,10 +261,34 @@ const IdfDeptReport = () => {
         <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
       </button>
       {rep?.rated && !rep.cycle?.provisional && (
-        <button type="button" onClick={download} disabled={downloading}
-          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[var(--accent-indigo)] text-white text-[12px] font-black disabled:opacity-60">
-          <Download size={13} /> {downloading ? 'Preparing…' : 'Department PDF'}
-        </button>
+        <div>
+          <button type="button" onClick={toggleMenu} disabled={!!downloading}
+            aria-haspopup="menu" aria-expanded={!!menu}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[var(--accent-indigo)] text-white text-[12px] font-black disabled:opacity-60">
+            <Download size={13} /> {downloading ? 'Preparing…' : 'Download report'} <ChevronDown size={13} />
+          </button>
+          {menu && (
+            <>
+              <button type="button" aria-label="Close" className="fixed inset-0 z-[40] cursor-default" onClick={() => setMenu(null)} />
+              <div role="menu" className={`${CARD} fixed z-[41] overflow-hidden p-1 shadow-xl`}
+                style={{ top: menu.top, left: menu.left, width: MENU_W }}>
+                {FORMATS.map((f) => {
+                  const [fmt, label, hint, FmtIcon] = f;
+                  return (
+                    <button key={fmt} type="button" role="menuitem" onClick={() => download(fmt)}
+                      className="flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--input-bg)]">
+                      <FmtIcon size={16} className="mt-0.5 shrink-0 text-[var(--accent-indigo)]" />
+                      <span>
+                        <span className="block text-[12.5px] font-black text-[var(--text-main)]">{label}</span>
+                        <span className="block text-[11px] text-[var(--text-muted)]">{hint}</span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </div>
       )}
     </div>
   );
@@ -276,7 +346,7 @@ const IdfDeptReport = () => {
           </div>
 
           {/* Headline tiles */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2.5">
+          <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-2.5">
             <Tile label="Department score" value={pctText(s.pct)} color={BAND_STYLE[s.band]?.c}
               sub={s.change == null ? `${s.band} · ${s.stage}` : `${s.change >= 0 ? '▲ +' : '▼ '}${s.change} vs last · ${s.stage}`}
               subColor={s.change == null ? undefined : s.change >= 0 ? 'var(--accent-green)' : 'var(--accent-red)'} />
@@ -284,8 +354,16 @@ const IdfDeptReport = () => {
               ? <Tile label="Rank" value={<>{s.rank} <span className="text-[13px] text-[var(--text-muted)]">of {s.rank_of}</span></>} sub={`company avg ${pctText(c.pct)}`} />
               : <Tile label="Company average" value={pctText(c.pct)} color={tone(c.pct)?.c}
                 sub={`${s.pct - c.pct >= 0 ? '+' : ''}${(s.pct - c.pct).toFixed(1)} vs company`} />}
-            <Tile label="Weakest parameter" value={pctText(s.weakest_param_pct)} color={tone(s.weakest_param_pct)?.c} sub={s.weakest_param || '—'} />
-            <Tile label="Lowest rater" value={pctText(s.lowest_rater_pct)} color={tone(s.lowest_rater_pct)?.c} sub={s.lowest_rater || '—'} />
+            <Tile label="Strongest parameter" value={pctText(s.strongest_param_pct)} color={tone(s.strongest_param_pct)?.c}
+              sub={extremes(s.strongest_params || (s.strongest_param ? [s.strongest_param] : []), s.params_equal)}
+              title={extremes(s.strongest_params, s.params_equal)} />
+            <Tile label="Weakest parameter" value={pctText(s.weakest_param_pct)} color={tone(s.weakest_param_pct)?.c}
+              sub={extremes(s.weakest_params || (s.weakest_param ? [s.weakest_param] : []), s.params_equal)}
+              title={extremes(s.weakest_params, s.params_equal)} />
+            {s.lowest_rater
+              ? <Tile label="Lowest rater" value={pctText(s.lowest_rater_pct)} color={tone(s.lowest_rater_pct)?.c} sub={s.lowest_rater} />
+              : <Tile label="Lowest rater" value="—" sub={rep.raters_hidden ? `shown from ${rep.min_raters} raters` : '—'}
+                title="Kept anonymous: with so few rating departments a single score could be traced back." />}
             <Tile label="Red relationships" value={hotIn} color={hotIn ? 'var(--accent-red)' : 'var(--accent-green)'} sub="raters below 60%" />
             <Tile label="Action plans" value={openActions}
               sub={rep.you_said ? `open · you said: ${rep.you_said.status === 'Submitted' ? 'answered' : rep.you_said.overdue ? 'overdue' : 'pending'}` : 'open'}
@@ -300,12 +378,16 @@ const IdfDeptReport = () => {
                   const cv = c.param_pct?.[p.code];
                   const gap = v != null && cv != null ? Number((v - cv).toFixed(1)) : null;
                   const t = tone(v);
+                  const weakest = !s.params_equal && (s.weakest_params || [s.weakest_param]).includes(p.name);
+                  const strongest = !s.params_equal && (s.strongest_params || [s.strongest_param]).includes(p.name);
+                  const n = s.param_count?.[p.code];
                   return (
                     <li key={p.code} className="px-4 py-2.5 space-y-1.5">
                       <div className="flex items-baseline justify-between gap-2">
                         <span className="flex min-w-0 items-center gap-1.5 truncate text-[12.5px] font-bold text-[var(--text-main)]">
                           {p.name}
-                          {p.name === s.weakest_param && <span className="rounded-full bg-[var(--accent-red-bg)] px-1.5 text-[10px] font-black text-[var(--accent-red)]">weakest</span>}
+                          {strongest && <Tag kind="strongest" />}
+                          {weakest && <Tag kind="weakest" />}
                         </span>
                         <span className="text-[15px] font-black tabular-nums" style={{ color: t?.c }}>{pctText(v)}</span>
                       </div>
@@ -317,10 +399,21 @@ const IdfDeptReport = () => {
                         Company {pctText(cv)}
                         {gap != null && <> · <b style={{ color: gap < 0 ? 'var(--accent-red)' : 'var(--accent-green)' }}>{gap > 0 ? '+' : ''}{gap} pts</b></>}
                         {s.param_avg?.[p.code] != null && ` · avg rating ${s.param_avg[p.code].toFixed(2)} / 5`}
+                        {s.param_total?.[p.code] != null && n ? ` · total ${s.param_total[p.code]}/${n * 5}` : ''}
                       </p>
                     </li>
                   );
                 })}
+                <li className="flex items-baseline justify-between gap-2 bg-[var(--input-bg)] px-4 py-2.5">
+                  <span className="text-[12.5px] font-black text-[var(--text-main)]">
+                    Total {pts(s.total, s.max)} points
+                    <span className="font-semibold text-[var(--text-muted)]"> · {s.count} ratings · avg {s.avg != null ? Number(s.avg).toFixed(2) : '—'} / 5</span>
+                  </span>
+                  <span className="text-[15px] font-black tabular-nums" style={{ color: tone(s.pct)?.c }}>{pctText(s.pct)}</span>
+                </li>
+                {s.params_equal && (
+                  <li className="px-4 py-2 text-[11px] text-[var(--text-muted)]">All parameters scored the same: no single strongest or weakest.</li>
+                )}
               </ul>
             </Panel>
 
@@ -330,40 +423,61 @@ const IdfDeptReport = () => {
                   <thead><tr className="border-b border-[var(--border)]">
                     <th className={`${TH} text-left pl-4`}>Rating department</th>
                     {rep.parameters.map((p) => <th key={p.code} className={`${TH} text-center`} title={p.name}>{p.name.split(' ')[0]}</th>)}
+                    <th className={`${TH} text-center`} title="Points given ÷ maximum possible (ratings × 5)">Total</th>
                     <th className={`${TH} text-center`}>Score</th>
                     <th className={`${TH} text-left`}>Weakest</th>
+                    <th className={`${TH} text-left`}>Strongest</th>
                   </tr></thead>
                   <tbody>
                     {rep.raters.map((r) => (
                       <tr key={r.from} className="border-b border-[var(--border)]">
-                        <td className="pl-4 pr-2 py-1.5 text-[12px] font-bold text-[var(--text-main)] whitespace-nowrap">
+                        <td className="pl-4 pr-2 py-1.5 text-[12px] font-bold text-[var(--text-main)] min-w-[96px]">
                           {r.from}
-                          {r.pct < 60 && <span className="ml-1.5 rounded-full bg-[var(--accent-red-bg)] px-1.5 text-[10px] font-black text-[var(--accent-red)]">Red repair</span>}
+                          {r.pct < 60 && <span className="ml-1.5 inline-block whitespace-nowrap rounded-full bg-[var(--accent-red-bg)] px-1.5 text-[10px] font-black text-[var(--accent-red)]">Red repair</span>}
                         </td>
                         {rep.parameters.map((p) => <td key={p.code} className="px-1 py-1.5 text-center"><RatingCell v={r.ratings?.[p.code]} /></td>)}
+                        <td className="px-1.5 py-1.5 text-center text-[11.5px] font-bold tabular-nums text-[var(--text-main)] whitespace-nowrap">{pts(r.total, r.max)}</td>
                         <td className="px-1.5 py-1.5 text-center"><Pill pct={r.pct} strong /></td>
-                        <td className="px-2 py-1.5 text-[11px] text-[var(--text-muted)] whitespace-nowrap">{r.weakest || '—'}</td>
+                        <ExtCell names={r.weakest_params?.length ? r.weakest_params : [r.weakest]} allEqual={r.all_equal} />
+                        <ExtCell names={r.strongest_params?.length ? r.strongest_params : [r.strongest]} allEqual={r.all_equal} />
                       </tr>
                     ))}
+                    {rep.raters_hidden && (
+                      <tr className="border-b border-[var(--border)]">
+                        <td colSpan={rep.parameters.length + 5} className="px-4 py-3 text-[11.5px] text-[var(--text-muted)]">
+                          <span className="inline-flex items-start gap-1.5">
+                            <EyeOff size={13} className="mt-0.5 shrink-0" />
+                            {rep.raters_submitted} department{rep.raters_submitted === 1 ? '' : 's'} rated {name}. Rater-by-rater scores are shown from {rep.min_raters} raters,
+                            so that no rating can be traced back to a department. The totals below include every rating.
+                          </span>
+                        </td>
+                      </tr>
+                    )}
                     {rep.pending_raters.map((p) => (
                       <tr key={`p-${p}`} className="border-b border-[var(--border)] opacity-60">
                         <td className="pl-4 pr-2 py-1.5 text-[12px] font-bold text-[var(--text-main)]">{p}</td>
-                        <td colSpan={rep.parameters.length + 2} className="px-2 py-1.5 text-[11px] text-[var(--text-muted)]">Not submitted this cycle: not counted in the score</td>
+                        <td colSpan={rep.parameters.length + 4} className="px-2 py-1.5 text-[11px] text-[var(--text-muted)]">Not submitted this cycle: not counted in the score</td>
                       </tr>
                     ))}
                     <tr className="bg-[var(--input-bg)]">
                       <td className="pl-4 pr-2 py-1.5 text-[12px] font-black text-[var(--text-main)]">{name} overall</td>
                       {rep.parameters.map((p) => (
-                        <td key={p.code} className="px-1 py-1.5 text-center text-[11.5px] font-black tabular-nums" style={{ color: tone(s.param_pct?.[p.code])?.c }}>{pctText(s.param_pct?.[p.code])}</td>
+                        <td key={p.code} className="px-1 py-1.5 text-center text-[11.5px] font-black tabular-nums" style={{ color: tone(s.param_pct?.[p.code])?.c }}
+                          title={s.param_total?.[p.code] != null ? `Total ${s.param_total[p.code]}/${(s.param_count?.[p.code] || 0) * 5}` : undefined}>
+                          {pctText(s.param_pct?.[p.code])}
+                        </td>
                       ))}
+                      <td className="px-1.5 py-1.5 text-center text-[11.5px] font-black tabular-nums text-[var(--text-main)] whitespace-nowrap">{pts(s.total, s.max)}</td>
                       <td className="px-1.5 py-1.5 text-center"><Pill pct={s.pct} strong /></td>
-                      <td />
+                      <ExtCell names={s.weakest_params} allEqual={s.params_equal} bold />
+                      <ExtCell names={s.strongest_params} allEqual={s.params_equal} bold />
                     </tr>
                   </tbody>
                 </table>
               </div>
               <p className="px-4 py-2.5 text-[11px] text-[var(--text-muted)]">
-                Score = average of all valid ratings ÷ 5 × 100 (not applicable / blank left out). A rater below 60% starts the Red repair steps for that relationship.
+                Score = total points ÷ maximum points × 100 = average rating ÷ 5 × 100 (not applicable / blank left out). A rater below 60% starts the Red repair steps for that relationship.
+                {hod && !rep.raters_hidden && ' Rating departments are shown as Department A, B, … — feedback stays anonymous.'}
               </p>
             </Panel>
           </div>
@@ -501,6 +615,7 @@ const IdfDeptReport = () => {
                 <thead><tr className="border-b border-[var(--border)]">
                   <th className={`${TH} text-left pl-4`}>Rated department</th>
                   {rep.parameters.map((p) => <th key={p.code} className={`${TH} text-center`} title={p.name}>{p.name.split(' ')[0]}</th>)}
+                  <th className={`${TH} text-center`}>Total</th>
                   <th className={`${TH} text-center`}>Score given</th>
                   <th className={`${TH} text-left`}>Their action plan</th>
                 </tr></thead>
@@ -509,6 +624,7 @@ const IdfDeptReport = () => {
                     <tr key={g.to} className="border-b border-[var(--border)] last:border-0">
                       <td className="pl-4 pr-2 py-1.5 text-[12px] font-bold text-[var(--text-main)] whitespace-nowrap">{g.to}</td>
                       {rep.parameters.map((p) => <td key={p.code} className="px-1 py-1.5 text-center"><RatingCell v={g.ratings?.[p.code]} /></td>)}
+                      <td className="px-1.5 py-1.5 text-center text-[11.5px] font-bold tabular-nums text-[var(--text-main)] whitespace-nowrap">{pts(g.total, g.max)}</td>
                       <td className="px-1.5 py-1.5 text-center"><Pill pct={g.pct} /></td>
                       <td className="px-2 py-1.5 text-[11.5px] text-[var(--text-muted)]">
                         {g.their_action ? `${g.their_action.type} · ${g.their_action.status}` : '—'}
