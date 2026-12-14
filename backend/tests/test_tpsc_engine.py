@@ -177,6 +177,8 @@ def main():
         got = R[month]["company"]["score"]
         check(f"Company TPSC {month} = {want} (got {got})", near(got, want))
     check("Jun basis: ORM + 15 Other rows", R["2026-06"]["company"]["basis"]["available"] == 16)
+    check("the company's TPSC row equals the Company TPSC (not the mean of vertical TPSCs)",
+          all(R[m]["company"]["results"]["tpsc"]["value"] == R[m]["company"]["score"] for m in MONTHS))
     check("Sep basis: training NA leaves 15", R["2026-09"]["company"]["basis"]["available"] == 15)
 
     section("Company TPSC, avg_of_verticals over a department-only root (TPSC sheet)")

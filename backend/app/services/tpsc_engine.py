@@ -479,6 +479,13 @@ def compute(config: dict, values: Iterable[dict], period: Optional[str] = None) 
         company_score = _mean(ok)
         basis = {"available": len(ok), "expected": len(applicable), "rows": keys}
 
+    # The company's root row IS the Company TPSC. Left as the mean of the verticals' roots
+    # it would disagree with company.score whenever company_method is not avg_of_verticals,
+    # and a screen or export showing the row would contradict the headline number.
+    company_rows[root] = (_result(value=company_score, available=basis["available"],
+                                  expected=basis["expected"])
+                          if company_score is not None else
+                          _result(status=NA, reason=R_NO_DATA, expected=basis["expected"]))
     company_score_r = _round(company_score, decimals)
     rows_meta = []
     for key, depth, parent in order:

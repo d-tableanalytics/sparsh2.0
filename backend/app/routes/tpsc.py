@@ -3,17 +3,22 @@
 Access rules live in app.utils.tpsc_access, business rules in the tpsc_* services; this
 module only routes. See docs/TPSC_IMPLEMENTATION_PLAN.md for the endpoints still to come.
 """
+import io
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from bson import ObjectId
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import StreamingResponse
 
 from app.controllers.auth_controller import get_current_user
+from app.db.mongodb import get_collection
 from app.models.tpsc import (
     ActivateIn, ApplyTemplateIn, ConfigDraftIn, CopyFromIn, EntriesIn, NewDraftIn, PublishIn,
     ReopenIn, TemplateIn, TemplateUpdateIn, valid_period,
 )
 from app.services import tpsc_config_service as cfgsvc
 from app.services import tpsc_entry_service as entrysvc
+from app.services import tpsc_excel
 from app.services import tpsc_period_service as periodsvc
 from app.utils import tpsc_access
 from app.utils.master_department import company_departments
@@ -173,6 +178,59 @@ async def sync_entries(period: str, company_id: Optional[str] = None,
     if not (flags.get("is_staff") or flags.get("is_md")):
         raise HTTPException(status_code=403, detail="Only the MD or a Sparsh admin can refresh TPSC values")
     return await entrysvc.sync(flags["company_id"], period, current_user)
+
+
+def _xlsx(data: bytes, filename: str) -> StreamingResponse:
+    return StreamingResponse(
+        io.BytesIO(data),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"})
+
+
+async def _company_name(company_id: str) -> str:
+    try:
+        doc = await get_collection("companies").find_one({"_id": ObjectId(company_id)}, {"name": 1})
+    except Exception:
+        doc = None
+    return (doc or {}).get("name") or "Company"
+
+
+@router.get("/entries/template.xlsx")
+async def entries_template(period: str, company_id: Optional[str] = None,
+                           current_user: dict = Depends(get_current_user)):
+    """An import file pre-filled with the cells the caller may edit for that month."""
+    flags = await tpsc_access.require(current_user, company_id, "can_enter")
+    grid = await entrysvc.grid(flags["company_id"], period, flags)
+    if not grid.get("config_version"):
+        raise HTTPException(status_code=409, detail="No TPSC configuration governs this month yet")
+    return _xlsx(tpsc_excel.build_template(grid), f"TPSC_values_{period}.xlsx")
+
+
+@router.post("/entries/import")
+async def entries_import(file: UploadFile = File(...), dry_run: bool = Form(True),
+                         company_id: Optional[str] = Form(None),
+                         current_user: dict = Depends(get_current_user)):
+    """Import values from the template format. dry_run (default) previews; dry_run=false
+    saves. Every month in the file is validated before anything is written."""
+    flags = await tpsc_access.require(current_user, company_id, "can_enter")
+    data = await file.read()
+    return await tpsc_excel.import_file(flags["company_id"], current_user, flags, data, dry_run)
+
+
+@router.get("/export.xlsx")
+async def export_xlsx(company_id: Optional[str] = None, period: Optional[str] = None,
+                      start: Optional[str] = None, end: Optional[str] = None,
+                      current_user: dict = Depends(get_current_user)):
+    """The scorecard in the client's workbook layout: Company sheet + one per vertical."""
+    flags = await tpsc_access.require(current_user, company_id, "can_view")
+    first = period or start
+    if not first:
+        raise HTTPException(status_code=422, detail="Give period, or start and end")
+    last = period or end or first
+    sc = await entrysvc.scorecard(flags["company_id"], flags, first, last)
+    data = tpsc_excel.build_export(await _company_name(flags["company_id"]), sc)
+    name = f"TPSC_{first}" + (f"_to_{last}" if last != first else "") + ".xlsx"
+    return _xlsx(data, name)
 
 
 # ─── Scorecard ────────────────────────────────────────────────

@@ -197,7 +197,9 @@ async def grid(company_id: str, period: str, flags: dict) -> dict:
 # Saving
 # ─────────────────────────────────────────────────────────────
 async def save_cells(company_id: str, period: str, user: dict, flags: dict,
-                     cells: List[dict]) -> dict:
+                     cells: List[dict], dry_run: bool = False) -> dict:
+    """Validate and save a batch. With dry_run, validate exactly the same way and report
+    what would change without writing anything (used by the Excel import preview)."""
     period = _require_period(period)
     if not flags.get("can_enter"):
         raise HTTPException(status_code=403, detail="You do not have permission to enter TPSC values")
@@ -283,6 +285,13 @@ async def save_cells(company_id: str, period: str, user: dict, flags: dict,
 
     if errors:
         raise HTTPException(status_code=422, detail={"message": "Nothing was saved", "errors": errors})
+    if dry_run:
+        return {"saved": 0, "would_save": len(plan), "unchanged": len(cells) - len(plan),
+                "warnings": warnings,
+                "changes": [{"vertical_id": vid, "metric_key": mkey,
+                             "old": {"value": (cur or {}).get("value"), "status": (cur or {}).get("status")},
+                             "new": {"value": value, "status": status}}
+                            for (vid, mkey), _m, value, status, _n, _a, cur in plan]}
 
     now = _now()
     changes = []
