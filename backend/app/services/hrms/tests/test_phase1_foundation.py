@@ -425,7 +425,9 @@ async def main() -> None:
                  # client company's user is told about their track through this one alone;
                  # dropping it makes Client Hiring invisible to the people it is for, which
                  # is how it shipped once already.
-                 "client_hiring_enabled"):
+                 "client_hiring_enabled",
+                 # TPSC's company flag; the sidebar and route guard read it from /users/me.
+                 "tpsc_enabled"):
         check(f"module flag `{flag}` is declared on UserResponse", flag in declared)
     check("tpms_enabled still declared", "tpms_enabled" in declared)
     check("orm_enabled still declared", "orm_enabled" in declared)

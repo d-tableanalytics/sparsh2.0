@@ -40,6 +40,8 @@ class CompanyBase(BaseModel):
     delegation_enabled: bool = False
     # HRMS module — opt-in per company (a missing flag means OFF, like TPMS/Delegation).
     hrms_enabled: bool = False
+    # TPSC (Team Productivity Score Card) — opt-in per company, a missing flag means OFF.
+    tpsc_enabled: bool = False
     # The ONE company this ERP is operated in-house by. `hrms_enabled` means different
     # things depending on this flag: on the in-house tenant it opens the whole HRMS
     # module, on a client company it opens Client Hiring and nothing else. Deliberately absent from
