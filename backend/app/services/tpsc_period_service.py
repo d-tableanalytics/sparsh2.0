@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from typing import List, Optional
 
 from fastapi import HTTPException
+from pymongo.errors import DuplicateKeyError
 
 from app.db.mongodb import get_collection
 from app.models.tpsc import (
@@ -50,6 +51,10 @@ def _require_period(period: Optional[str]) -> str:
     if not valid_period(period):
         raise HTTPException(status_code=422, detail="period must be a month as YYYY-MM")
     return str(period)
+
+
+async def _insert_snapshot(doc: dict) -> None:
+    await get_collection(COLL_TPSC_SNAPSHOTS).insert_one(doc)
 
 
 async def get_period(company_id: str, period: str) -> Optional[dict]:
@@ -145,16 +150,21 @@ async def publish(company_id: str, period: str, user: dict, allow_incomplete: bo
     revision = int((current or {}).get("revision") or 0) + 1
     now = _now()
     publisher = user.get("full_name") or user.get("email") or ""
-    await get_collection(COLL_TPSC_SNAPSHOTS).insert_one({
-        "company_id": str(company_id), "period": period, "revision": revision,
-        "config_version": config.get("version"),
-        "config": {k: copy.deepcopy(config.get(k)) for k in CONFIG_FIELDS},
-        "values": [{k: c.get(k) for k in SNAPSHOT_CELL_FIELDS} for c in values],
-        "result": result,
-        "incomplete": bool(missing), "missing": missing, "reason": reason,
-        "sync": sync_report.get("totals"),
-        "published_by": _actor_id(user), "published_by_name": publisher, "published_at": now,
-    })
+    try:
+        await _insert_snapshot({
+            "company_id": str(company_id), "period": period, "revision": revision,
+            "config_version": config.get("version"),
+            "config": {k: copy.deepcopy(config.get(k)) for k in CONFIG_FIELDS},
+            "values": [{k: c.get(k) for k in SNAPSHOT_CELL_FIELDS} for c in values],
+            "result": result,
+            "incomplete": bool(missing), "missing": missing, "reason": reason,
+            "sync": sync_report.get("totals"),
+            "published_by": _actor_id(user), "published_by_name": publisher, "published_at": now,
+        })
+    except DuplicateKeyError:
+        # Two publishes of the same month at the same moment: the unique (company, period,
+        # revision) index lets exactly one through.
+        raise HTTPException(status_code=409, detail=f"{period} was just published by someone else")
     await get_collection(COLL_TPSC_PERIODS).update_one(
         {"company_id": str(company_id), "period": period},
         {"$set": {"status": PERIOD_PUBLISHED, "revision": revision,

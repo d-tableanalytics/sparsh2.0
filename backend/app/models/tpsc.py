@@ -249,6 +249,11 @@ TPSC_INDEXES = [
      {"unique": True, "name": "uniq_company_version"}),
     (COLL_TPSC_CONFIGS, [("company_id", 1), ("status", 1), ("effective_from", -1)],
      {"name": "company_status_effective"}),
+    # At most ONE draft per company, enforced by the database: two people starting a draft
+    # at the same moment get one draft and one 409, never two drafts.
+    (COLL_TPSC_CONFIGS, [("company_id", 1)],
+     {"unique": True, "name": "uniq_company_draft",
+      "partialFilterExpression": {"status": CONFIG_DRAFT}}),
     (COLL_TPSC_TEMPLATES, [("name", 1)], {"unique": True, "name": "uniq_name"}),
     (COLL_TPSC_VALUES, [("company_id", 1), ("period", 1), ("vertical_id", 1), ("metric_key", 1)],
      {"unique": True, "name": "uniq_company_period_vertical_metric"}),

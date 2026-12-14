@@ -1,5 +1,8 @@
 # TPSC — Team Productivity Score Card: Phase 1 Implementation Plan
 
+> **Status (2026-12-14):** M0–M11 built on `tpsc_vaid`. Module reference: [TPSC_MODULE.md](TPSC_MODULE.md).
+> Open: client answers (§9), browser testing of the three screens, running `scripts/tpsc_readiness.py` on real data.
+
 Branch: `tpsc_vaid` · Sources: `TPSC_Concept_Note_Updated (1).docx`, `Team Productivity Score Card (TPSC) (1) (1).xls` (dummy company, verticals MLD / CBL / SPM), `ORM_Dev_Working 1 (1).docx`.
 
 ## 1. What TPSC is

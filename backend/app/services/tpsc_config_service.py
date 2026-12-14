@@ -20,6 +20,7 @@ from typing import Dict, List, Optional, Tuple
 
 from bson import ObjectId
 from fastapi import HTTPException
+from pymongo.errors import DuplicateKeyError
 
 from app.db.mongodb import get_collection
 from app.models.tpsc import (
@@ -262,7 +263,11 @@ async def _insert_draft(company_id: str, user: dict, structure: dict, *, replace
         "updated_by": _actor_id(user),
         "updated_at": now,
     }
-    res = await coll.insert_one(doc)
+    try:
+        res = await coll.insert_one(doc)
+    except DuplicateKeyError:
+        # Someone else created a draft (or took this version number) at the same moment.
+        raise HTTPException(status_code=409, detail="A draft was just started by someone else. Reload to edit it.")
     doc["_id"] = res.inserted_id
     await audit(company_id, user, "config_draft_created", "config",
                 {"version": doc["version"], "origin": origin, "based_on_version": based_on})

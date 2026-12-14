@@ -86,9 +86,14 @@ async def get_config(company_id: Optional[str] = None, period: Optional[str] = N
     if period and not valid_period(period):
         raise HTTPException(status_code=422, detail="period must be a month as YYYY-MM")
     cid = flags["company_id"]
-    config = await cfgsvc.config_for_period(cid, period)
+    config = cfgsvc.public(await cfgsvc.config_for_period(cid, period))
     draft = await cfgsvc.get_draft(cid) if flags.get("can_configure") else None
-    return {"company_id": cid, "period": period, "config": cfgsvc.public(config),
+    if config and not flags.get("can_configure"):
+        # Who is assigned to enter what is setup information, not something an entry user
+        # or an HOD needs to read about their colleagues.
+        config["metrics"] = [{k: v for k, v in m.items() if k != "entry_user_ids"}
+                             for m in config.get("metrics") or []]
+    return {"company_id": cid, "period": period, "config": config,
             "has_draft": bool(draft), "draft_version": (draft or {}).get("version")}
 
 

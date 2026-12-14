@@ -174,6 +174,11 @@ async def main():
     r = await T.get_config(None, None, TRAINER)
     check("assigned entry user may read the config but sees no draft info",
           r["config"]["version"] == 3 and r["has_draft"] is False)
+    check("…and not who else is assigned to enter what",
+          all("entry_user_ids" not in m for m in r["config"]["metrics"]))
+    r = await T.get_config(None, None, MD)
+    check("the MD does see assignments",
+          any(m.get("entry_user_ids") for m in r["config"]["metrics"]))
     await refused("entry user reading versions", T.get_versions(None, TRAINER), 403)
     await refused("staff without company_id", T.get_draft(None, SUPER), 400)
     r = await T.get_draft(CA, SUPER)
