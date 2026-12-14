@@ -155,7 +155,7 @@ Company flag: `companies.tpsc_enabled` (default off), mirrored on `UserResponse`
 
 ## 6. Tests
 
-- `test_tpsc_engine.py` — golden values from the workbook: KPI MLD Jun 68.24, COLA MLD Jul 78.0, ORM MLD Jun 68.24 (COLA NA), Other MLD Jun 69.22, Company KPI Jun 59.34, Company TPSC Jun 66.548 (`flat_rows`) / 70.07 (`avg_of_verticals`); NA skip vs zero; cap; empty section.
+- `test_tpsc_engine.py` — golden values from the workbook: KPI per vertical Jun–Sep, COLA, ORM, Other (MLD 69.22, CBL 88.0), company rows, Company TPSC Jun–Sep 66.55 / 81.98 / 63.20 / 73.19 (`flat_rows`, Company sheet), TPSC-sheet verticals 61.0 / 89.4 / 59.81 and company 70.07 / 85.72 (`avg_of_verticals` on a department-only root); NA skip vs zero; cap; weights; validation.
 - `test_tpsc_sources.py` — department → vertical mapping, coverage, leadership floor and month mapping, override survives sync.
 - `test_tpsc_config.py` — validation, version resolution, no backdating into published periods.
 - `test_tpsc_access.py` — tenant isolation, assigned-only entry, 409 after publish, 403 when disabled.
@@ -183,7 +183,7 @@ Company flag: `companies.tpsc_enabled` (default off), mirrored on `UserResponse`
 |---|---|
 | Final formula | vertical (ORM + Other) ÷ 2; company `flat_rows` |
 | KPI maxima | CSI 10, Cost 20, TEI 10, Revenue 20, Process 30 (placeholder to total 90) |
-| NA | skip; cap on |
+| NA | skip everywhere except the KPI node, which uses `zero` (fixed ÷ 90, as the note's formula and the sheet do); a node with nothing available is NA under either policy; cap on |
 | Leadership | cycle value applies to both months; min 3 leaders |
 | HOD visibility | none (MD / admin only) |
 | Bands | ≥ 85 Excellent; others to be confirmed |
