@@ -1,19 +1,37 @@
 """TPSC — Team Productivity Score Card API (mounted at /api/tpsc).
 
-Access rules live in app.utils.tpsc_access; this module only routes. See
-docs/TPSC_IMPLEMENTATION_PLAN.md for the full endpoint list being built milestone by
-milestone.
+Access rules live in app.utils.tpsc_access, business rules in the tpsc_* services; this
+module only routes. See docs/TPSC_IMPLEMENTATION_PLAN.md for the endpoints still to come.
 """
 from typing import Optional
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 
 from app.controllers.auth_controller import get_current_user
+from app.models.tpsc import (
+    ActivateIn, ApplyTemplateIn, ConfigDraftIn, CopyFromIn, NewDraftIn, TemplateIn,
+    TemplateUpdateIn, valid_period,
+)
+from app.services import tpsc_config_service as cfgsvc
 from app.utils import tpsc_access
+from app.utils.master_department import company_departments
 
 router = APIRouter(prefix="/tpsc", tags=["TPSC"])
 
 
+def _require_staff(user: dict) -> None:
+    if not tpsc_access.is_staff(user):
+        raise HTTPException(status_code=403, detail="Only Sparsh admins manage TPSC templates")
+
+
+async def _draft_payload(company_id: str, draft: Optional[dict]) -> dict:
+    if not draft:
+        return {"draft": None, "validation": None}
+    return {"draft": cfgsvc.public(draft),
+            "validation": await cfgsvc.validate_full(company_id, cfgsvc._structure(draft))}
+
+
+# ─── Access ───────────────────────────────────────────────────
 @router.get("/access")
 async def get_access(company_id: Optional[str] = None,
                      current_user: dict = Depends(get_current_user)):
@@ -21,3 +39,135 @@ async def get_access(company_id: Optional[str] = None,
     get the answer for their own company. Never raises for a lack of access: the flags
     say so, which is what the sidebar and route guards need."""
     return await tpsc_access.access_flags(current_user, company_id)
+
+
+# ─── Company references for the setup screens ─────────────────
+@router.get("/departments")
+async def get_departments(company_id: Optional[str] = None,
+                          current_user: dict = Depends(get_current_user)):
+    flags = await tpsc_access.require(current_user, company_id, "can_configure")
+    return {"departments": await company_departments(flags["company_id"])}
+
+
+# ─── Configuration ────────────────────────────────────────────
+@router.get("/config")
+async def get_config(company_id: Optional[str] = None, period: Optional[str] = None,
+                     current_user: dict = Depends(get_current_user)):
+    """The configuration governing `period` (or the active one)."""
+    flags = await tpsc_access.require(current_user, company_id, "can_view")
+    if period and not valid_period(period):
+        raise HTTPException(status_code=422, detail="period must be a month as YYYY-MM")
+    cid = flags["company_id"]
+    config = await cfgsvc.config_for_period(cid, period)
+    draft = await cfgsvc.get_draft(cid) if flags.get("can_configure") else None
+    return {"company_id": cid, "period": period, "config": cfgsvc.public(config),
+            "has_draft": bool(draft), "draft_version": (draft or {}).get("version")}
+
+
+@router.get("/config/versions")
+async def get_versions(company_id: Optional[str] = None,
+                       current_user: dict = Depends(get_current_user)):
+    flags = await tpsc_access.require(current_user, company_id, "can_configure")
+    return {"versions": await cfgsvc.list_versions(flags["company_id"])}
+
+
+@router.get("/config/draft")
+async def get_draft(company_id: Optional[str] = None,
+                    current_user: dict = Depends(get_current_user)):
+    flags = await tpsc_access.require(current_user, company_id, "can_configure")
+    return await _draft_payload(flags["company_id"], await cfgsvc.get_draft(flags["company_id"]))
+
+
+@router.post("/config/draft")
+async def new_draft(body: NewDraftIn, company_id: Optional[str] = None,
+                    current_user: dict = Depends(get_current_user)):
+    flags = await tpsc_access.require(current_user, company_id, "can_configure")
+    draft = await cfgsvc.create_draft(flags["company_id"], current_user, body.source, body.replace)
+    return await _draft_payload(flags["company_id"], draft)
+
+
+@router.put("/config/draft")
+async def save_draft(body: ConfigDraftIn, company_id: Optional[str] = None,
+                     current_user: dict = Depends(get_current_user)):
+    flags = await tpsc_access.require(current_user, company_id, "can_configure")
+    structure = body.model_dump(include={"verticals", "metrics", "nodes", "rules"})
+    draft = await cfgsvc.save_draft(flags["company_id"], current_user, structure,
+                                    body.expected_updated_at, body.note)
+    return await _draft_payload(flags["company_id"], draft)
+
+
+@router.delete("/config/draft")
+async def discard_draft(company_id: Optional[str] = None,
+                        current_user: dict = Depends(get_current_user)):
+    flags = await tpsc_access.require(current_user, company_id, "can_configure")
+    if not await cfgsvc.discard_draft(flags["company_id"], current_user):
+        raise HTTPException(status_code=404, detail="There is no draft")
+    return {"message": "Draft discarded"}
+
+
+@router.post("/config/draft/validate")
+async def validate_draft(company_id: Optional[str] = None,
+                         current_user: dict = Depends(get_current_user)):
+    flags = await tpsc_access.require(current_user, company_id, "can_configure")
+    draft = await cfgsvc.get_draft(flags["company_id"])
+    if not draft:
+        raise HTTPException(status_code=404, detail="There is no draft")
+    return await cfgsvc.validate_full(flags["company_id"], cfgsvc._structure(draft))
+
+
+@router.post("/config/draft/activate")
+async def activate_draft(body: ActivateIn, company_id: Optional[str] = None,
+                         current_user: dict = Depends(get_current_user)):
+    flags = await tpsc_access.require(current_user, company_id, "can_configure")
+    config = await cfgsvc.activate_draft(flags["company_id"], current_user,
+                                         body.effective_from, body.note)
+    return {"config": cfgsvc.public(config)}
+
+
+@router.post("/config/copy-from")
+async def copy_from(body: CopyFromIn, company_id: Optional[str] = None,
+                    current_user: dict = Depends(get_current_user)):
+    """Staff only: it reads another company's configuration."""
+    flags = await tpsc_access.require(current_user, company_id, "can_manage_templates")
+    draft, unmatched = await cfgsvc.copy_from_company(
+        flags["company_id"], current_user, body.source_company_id, body.replace)
+    return {**await _draft_payload(flags["company_id"], draft), "unmatched_departments": unmatched}
+
+
+@router.post("/config/apply-template")
+async def apply_template(body: ApplyTemplateIn, company_id: Optional[str] = None,
+                         current_user: dict = Depends(get_current_user)):
+    flags = await tpsc_access.require(current_user, company_id, "can_configure")
+    draft, unmatched = await cfgsvc.apply_template(
+        flags["company_id"], current_user, body.template_id, body.replace)
+    return {**await _draft_payload(flags["company_id"], draft), "unmatched_departments": unmatched}
+
+
+# ─── Templates (global) ───────────────────────────────────────
+@router.get("/templates")
+async def get_templates(company_id: Optional[str] = None,
+                        current_user: dict = Depends(get_current_user)):
+    if not tpsc_access.is_staff(current_user):
+        await tpsc_access.require(current_user, company_id, "can_configure")
+    return {"templates": await cfgsvc.list_templates()}
+
+
+@router.post("/templates")
+async def create_template(body: TemplateIn, current_user: dict = Depends(get_current_user)):
+    _require_staff(current_user)
+    return await cfgsvc.create_template(current_user, body.name, body.description,
+                                        body.source_company_id)
+
+
+@router.put("/templates/{template_id}")
+async def update_template(template_id: str, body: TemplateUpdateIn,
+                          current_user: dict = Depends(get_current_user)):
+    _require_staff(current_user)
+    return await cfgsvc.update_template(current_user, template_id, body.name, body.description)
+
+
+@router.delete("/templates/{template_id}")
+async def delete_template(template_id: str, current_user: dict = Depends(get_current_user)):
+    _require_staff(current_user)
+    await cfgsvc.delete_template(current_user, template_id)
+    return {"message": "Template deleted"}

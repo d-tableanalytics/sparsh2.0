@@ -8,7 +8,9 @@ Everything here is NEW. TPSC reads other modules (TPMS forms, Leadership) throug
 adapters and never writes to their collections.
 """
 import re
-from typing import Optional
+from typing import Any, Dict, List, Optional, Union
+
+from pydantic import BaseModel, Field
 
 # ─────────────────────────────────────────────────────────────
 # Collections
@@ -95,6 +97,123 @@ _PERIOD_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 def valid_period(period: Optional[str]) -> bool:
     """TPSC stores months only in the canonical 'YYYY-MM' form."""
     return bool(period) and bool(_PERIOD_RE.match(str(period)))
+
+
+# ─────────────────────────────────────────────────────────────
+# Request bodies. Pydantic checks types and formats; the STRUCTURE (tree, references,
+# scopes) is checked by tpsc_engine.validate_config, and company references (departments,
+# people) by tpsc_config_service.company_checks.
+# ─────────────────────────────────────────────────────────────
+KEY_PATTERN = r"^[a-z][a-z0-9_]{0,63}$"
+
+
+class SourceIn(BaseModel):
+    type: str = SOURCE_MANUAL
+    params: Dict[str, Any] = Field(default_factory=dict)
+
+
+class VerticalIn(BaseModel):
+    id: Optional[str] = Field(default=None, max_length=64)  # kept across versions; new -> generated
+    code: str = Field(..., min_length=1, max_length=20, pattern=r"^[A-Za-z0-9_-]+$")
+    name: str = Field(..., min_length=1, max_length=120)
+    order: int = 0
+    active: bool = True
+    department_ids: List[str] = Field(default_factory=list)
+
+
+class MetricIn(BaseModel):
+    key: str = Field(..., pattern=KEY_PATTERN)
+    label: str = Field(..., min_length=1, max_length=160)
+    scope: str = SCOPE_VERTICAL
+    department_id: Optional[str] = None
+    applies_to: Union[str, List[str]] = "all"
+    value_type: str = VALUE_PERCENT
+    max: float = Field(default=100.0, gt=0)
+    weight: float = Field(default=1.0, ge=0)
+    cap: bool = True
+    source: SourceIn = Field(default_factory=SourceIn)
+    entry_user_ids: List[str] = Field(default_factory=list)
+    required: bool = False
+    order: int = 0
+    active: bool = True
+
+
+class NodeIn(BaseModel):
+    key: str = Field(..., pattern=KEY_PATTERN)
+    label: str = Field(..., min_length=1, max_length=160)
+    method: str
+    children: List[str] = Field(default_factory=list)
+    weights: Dict[str, float] = Field(default_factory=dict)
+    na_policy: str = NA_SKIP
+
+
+class FlatRowIn(BaseModel):
+    key: str
+    expand: bool = False
+
+
+class BandIn(BaseModel):
+    min: float
+    label: str = Field(..., min_length=1, max_length=60)
+
+
+class LeadershipRulesIn(BaseModel):
+    month_mapping: str = LEADERSHIP_BOTH_MONTHS
+    min_leaders: int = 3
+
+
+class RulesIn(BaseModel):
+    root: str = "tpsc"
+    company_method: str = COMPANY_FLAT_ROWS
+    flat_rows: List[FlatRowIn] = Field(default_factory=list)
+    leadership: LeadershipRulesIn = Field(default_factory=LeadershipRulesIn)
+    bands: List[BandIn] = Field(default_factory=list)
+    decimals: int = 2
+    hod_visibility: str = "none"
+    client_can_configure: bool = True
+
+
+class ConfigDraftIn(BaseModel):
+    verticals: List[VerticalIn] = Field(default_factory=list)
+    metrics: List[MetricIn] = Field(default_factory=list)
+    nodes: List[NodeIn] = Field(default_factory=list)
+    rules: RulesIn = Field(default_factory=RulesIn)
+    note: Optional[str] = Field(default=None, max_length=500)
+    # Optimistic concurrency: the draft's `updated_at` as last read. A mismatch is a 409.
+    expected_updated_at: Optional[str] = None
+
+
+class NewDraftIn(BaseModel):
+    source: str = Field(default="active", pattern=r"^(active|default)$")
+    replace: bool = False
+
+
+class ActivateIn(BaseModel):
+    effective_from: str
+    note: Optional[str] = Field(default=None, max_length=500)
+
+
+class CopyFromIn(BaseModel):
+    source_company_id: str
+    replace: bool = False
+
+
+class TemplateIn(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    description: Optional[str] = Field(default=None, max_length=500)
+    # Build the template from this company's active configuration; without it, from the
+    # built-in default structure.
+    source_company_id: Optional[str] = None
+
+
+class TemplateUpdateIn(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    description: Optional[str] = Field(default=None, max_length=500)
+
+
+class ApplyTemplateIn(BaseModel):
+    template_id: str
+    replace: bool = False
 
 
 # ─────────────────────────────────────────────────────────────
