@@ -415,11 +415,19 @@ async def scorecard(company_id: str, flags: dict, start: str, end: Optional[str]
     the scorecard is for the MD, staff and HODs allowed by hod_visibility."""
     if not (_full_access(flags) or flags.get("visible_verticals")):
         raise HTTPException(status_code=403, detail="You do not have access to the TPSC scorecard")
+    from app.services.tpsc_period_service import latest_snapshot
+
     months = months_between(start, end or start)
     out = []
     for p in months:
-        res = await live_result(company_id, p)
         pstat = await period_status(company_id, p)
-        out.append({"period": p, "period_status": pstat, "provisional": pstat["status"] != PERIOD_PUBLISHED,
+        published = pstat["status"] == PERIOD_PUBLISHED
+        snap = await latest_snapshot(company_id, p) if published else None
+        # A published month reads its frozen result, so a later configuration or module
+        # change can never move a number that has been released.
+        res = (snap or {}).get("result") if snap else await live_result(company_id, p)
+        out.append({"period": p, "period_status": pstat, "provisional": not published,
+                    "source": "snapshot" if snap else "live",
+                    "revision": (snap or {}).get("revision"),
                     "result": _filter_result(res, flags) if res else None})
     return {"company_id": str(company_id), "months": out}

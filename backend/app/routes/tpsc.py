@@ -9,11 +9,12 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from app.controllers.auth_controller import get_current_user
 from app.models.tpsc import (
-    ActivateIn, ApplyTemplateIn, ConfigDraftIn, CopyFromIn, EntriesIn, NewDraftIn, TemplateIn,
-    TemplateUpdateIn, valid_period,
+    ActivateIn, ApplyTemplateIn, ConfigDraftIn, CopyFromIn, EntriesIn, NewDraftIn, PublishIn,
+    ReopenIn, TemplateIn, TemplateUpdateIn, valid_period,
 )
 from app.services import tpsc_config_service as cfgsvc
 from app.services import tpsc_entry_service as entrysvc
+from app.services import tpsc_period_service as periodsvc
 from app.utils import tpsc_access
 from app.utils.master_department import company_departments
 
@@ -186,6 +187,47 @@ async def get_scorecard(company_id: Optional[str] = None, period: Optional[str] 
     if not first:
         raise HTTPException(status_code=422, detail="Give period, or start and end")
     return await entrysvc.scorecard(flags["company_id"], flags, first, end if not period else period)
+
+
+# ─── Month lifecycle ──────────────────────────────────────────
+@router.get("/periods")
+async def get_periods(company_id: Optional[str] = None,
+                      current_user: dict = Depends(get_current_user)):
+    flags = await tpsc_access.require(current_user, company_id, "can_view")
+    return {"periods": await periodsvc.list_periods(flags["company_id"])}
+
+
+@router.post("/periods/{period}/publish")
+async def publish_period(period: str, body: PublishIn, company_id: Optional[str] = None,
+                         current_user: dict = Depends(get_current_user)):
+    """Sync, check required values, freeze a snapshot and lock the month."""
+    flags = await tpsc_access.require(current_user, company_id, "can_publish")
+    return await periodsvc.publish(flags["company_id"], period, current_user,
+                                   body.allow_incomplete, body.reason)
+
+
+@router.post("/periods/{period}/reopen")
+async def reopen_period(period: str, body: ReopenIn, company_id: Optional[str] = None,
+                        current_user: dict = Depends(get_current_user)):
+    flags = await tpsc_access.require(current_user, company_id, "can_publish")
+    return await periodsvc.reopen(flags["company_id"], period, current_user, body.reason)
+
+
+@router.get("/periods/{period}/snapshots")
+async def get_snapshots(period: str, company_id: Optional[str] = None,
+                        current_user: dict = Depends(get_current_user)):
+    flags = await tpsc_access.require(current_user, company_id, "can_publish")
+    if not valid_period(period):
+        raise HTTPException(status_code=422, detail="period must be a month as YYYY-MM")
+    return {"period": period, "snapshots": await periodsvc.list_snapshots(flags["company_id"], period)}
+
+
+@router.get("/periods/{period}/snapshots/{revision}")
+async def get_snapshot(period: str, revision: int, company_id: Optional[str] = None,
+                       current_user: dict = Depends(get_current_user)):
+    """The full frozen record of one publish: configuration, every cell and the result."""
+    flags = await tpsc_access.require(current_user, company_id, "can_publish")
+    return await periodsvc.get_snapshot(flags["company_id"], period, revision)
 
 
 # ─── Templates (global) ───────────────────────────────────────

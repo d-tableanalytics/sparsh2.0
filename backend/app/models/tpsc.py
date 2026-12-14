@@ -231,6 +231,16 @@ class EntriesIn(BaseModel):
     cells: List[CellIn] = Field(..., min_length=1, max_length=2000)
 
 
+class PublishIn(BaseModel):
+    # Publishing with required cells still pending needs both of these.
+    allow_incomplete: bool = False
+    reason: Optional[str] = Field(default=None, max_length=500)
+
+
+class ReopenIn(BaseModel):
+    reason: str = Field(..., min_length=5, max_length=500)
+
+
 # ─────────────────────────────────────────────────────────────
 # Indexes — provisioned at startup by app.db.mongodb._ensure_tpsc_collections
 # ─────────────────────────────────────────────────────────────
