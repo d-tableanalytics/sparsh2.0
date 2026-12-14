@@ -9,10 +9,11 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from app.controllers.auth_controller import get_current_user
 from app.models.tpsc import (
-    ActivateIn, ApplyTemplateIn, ConfigDraftIn, CopyFromIn, NewDraftIn, TemplateIn,
+    ActivateIn, ApplyTemplateIn, ConfigDraftIn, CopyFromIn, EntriesIn, NewDraftIn, TemplateIn,
     TemplateUpdateIn, valid_period,
 )
 from app.services import tpsc_config_service as cfgsvc
+from app.services import tpsc_entry_service as entrysvc
 from app.utils import tpsc_access
 from app.utils.master_department import company_departments
 
@@ -141,6 +142,39 @@ async def apply_template(body: ApplyTemplateIn, company_id: Optional[str] = None
     draft, unmatched = await cfgsvc.apply_template(
         flags["company_id"], current_user, body.template_id, body.replace)
     return {**await _draft_payload(flags["company_id"], draft), "unmatched_departments": unmatched}
+
+
+# ─── Values ───────────────────────────────────────────────────
+@router.get("/entries")
+async def get_entries(period: str, company_id: Optional[str] = None,
+                      current_user: dict = Depends(get_current_user)):
+    """The entry grid for a month: metrics × verticals, each cell with value, status,
+    origin and whether the caller may edit it."""
+    flags = await tpsc_access.require(current_user, company_id, "can_view")
+    return await entrysvc.grid(flags["company_id"], period, flags)
+
+
+@router.put("/entries")
+async def put_entries(body: EntriesIn, company_id: Optional[str] = None,
+                      current_user: dict = Depends(get_current_user)):
+    """Save a batch of cells. All-or-nothing: a 422 lists every problem and saves none."""
+    flags = await tpsc_access.require(current_user, company_id, "can_enter")
+    return await entrysvc.save_cells(flags["company_id"], body.period, current_user, flags,
+                                     [c.model_dump() for c in body.cells])
+
+
+# ─── Scorecard ────────────────────────────────────────────────
+@router.get("/scorecard")
+async def get_scorecard(company_id: Optional[str] = None, period: Optional[str] = None,
+                        start: Optional[str] = None, end: Optional[str] = None,
+                        current_user: dict = Depends(get_current_user)):
+    """Scores for one month (`period`) or a range (`start`..`end`, at most 24 months).
+    Months not yet published are computed live and flagged provisional."""
+    flags = await tpsc_access.require(current_user, company_id, "can_view")
+    first = period or start
+    if not first:
+        raise HTTPException(status_code=422, detail="Give period, or start and end")
+    return await entrysvc.scorecard(flags["company_id"], flags, first, end if not period else period)
 
 
 # ─── Templates (global) ───────────────────────────────────────

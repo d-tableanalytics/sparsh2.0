@@ -216,6 +216,21 @@ class ApplyTemplateIn(BaseModel):
     replace: bool = False
 
 
+class CellIn(BaseModel):
+    vertical_id: Optional[str] = None  # None for a company-scope metric
+    metric_key: str = Field(..., pattern=KEY_PATTERN)
+    value: Optional[float] = None
+    status: str = VALUE_OK
+    note: Optional[str] = Field(default=None, max_length=500)
+    # The cell's `updated_at` as last read; a mismatch means someone else changed it (409).
+    expected_updated_at: Optional[str] = None
+
+
+class EntriesIn(BaseModel):
+    period: str
+    cells: List[CellIn] = Field(..., min_length=1, max_length=2000)
+
+
 # ─────────────────────────────────────────────────────────────
 # Indexes — provisioned at startup by app.db.mongodb._ensure_tpsc_collections
 # ─────────────────────────────────────────────────────────────
