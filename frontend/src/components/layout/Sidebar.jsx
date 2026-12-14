@@ -193,7 +193,10 @@ const Sidebar = ({ isMobileOpen, setIsMobileOpen, onWidthChange }) => {
       .catch(() => { if (alive) setTpscAccess(null); });
     return () => { alive = false; };
   }, [user?._id, tpscVisible]);
+  const tpscSeesScorecard = !!tpscAccess && (tpscAccess.is_staff || tpscAccess.is_md
+    || tpscAccess.visible_verticals === 'all' || (tpscAccess.visible_verticals || []).length > 0);
   const tpscSubmodules = [
+    ...(tpscSeesScorecard ? [{ name: 'Scorecard', path: '/tpsc', icon: BarChart3, end: true }] : []),
     // Data Entry: staff, the MD, assigned entry users, and HODs allowed to view their verticals.
     ...(tpscAccess?.can_view ? [{ name: 'Data Entry', path: '/tpsc/entry', icon: ClipboardList }] : []),
     ...(tpscAccess?.can_configure ? [{ name: 'Setup', path: '/tpsc/setup', icon: SlidersHorizontal }] : []),

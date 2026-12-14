@@ -47,6 +47,7 @@ import IdfLinkForm from './features/idf/IdfLinkForm';
 import IdfFormLinks from './features/idf/IdfFormLinks';
 import TpscSetup from './features/tpsc/TpscSetup';
 import TpscEntry from './features/tpsc/TpscEntry';
+import TpscScorecard from './features/tpsc/TpscScorecard';
 import { canSeeTpscModule } from './features/tpsc/tpscKit';
 import MediaLibrary from './pages/MediaLibrary';
 import TaskDashboard from './pages/TaskDashboard';
@@ -341,6 +342,7 @@ const AppRoutes = () => {
       <Route path="/idf/issues" element={<PrivateRoute><IdfIssues /></PrivateRoute>} />
       <Route path="/irm/setup" element={<PrivateRoute><IRMSetup /></PrivateRoute>} />
       {/* TPSC — Team Productivity Score Card. */}
+      <Route path="/tpsc" element={<PrivateRoute><RequireTpsc><TpscScorecard /></RequireTpsc></PrivateRoute>} />
       <Route path="/tpsc/setup" element={<PrivateRoute><RequireTpsc><TpscSetup /></RequireTpsc></PrivateRoute>} />
       <Route path="/tpsc/entry" element={<PrivateRoute><RequireTpsc><TpscEntry /></RequireTpsc></PrivateRoute>} />
 

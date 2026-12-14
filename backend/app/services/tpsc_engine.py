@@ -504,6 +504,7 @@ def compute(config: dict, values: Iterable[dict], period: Optional[str] = None) 
         "period": period,
         "config_version": config.get("version"),
         "root": root,
+        "bands": bands,
         "rows": rows_meta,
         "verticals": vertical_out,
         "company": {
