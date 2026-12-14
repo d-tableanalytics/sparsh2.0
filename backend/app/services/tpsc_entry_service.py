@@ -312,6 +312,83 @@ async def save_cells(company_id: str, period: str, user: dict, flags: dict,
 
 
 # ─────────────────────────────────────────────────────────────
+# Sync from modules
+# ─────────────────────────────────────────────────────────────
+async def sync(company_id: str, period: str, user: Optional[dict]) -> dict:
+    """Refresh every module-fed cell of a month from its source adapter.
+
+    Each cell's module value is stored in auto_value / auto_status / auto_detail. A cell a
+    person overrode keeps its value (the new module value sits beside it for comparison);
+    every other module-fed cell takes the module value. One adapter failing does not stop
+    the others; its cells are left as they were and the failure is reported.
+    """
+    from app.services.tpsc_sources import SOURCES, SourceContext
+
+    period = _require_period(period)
+    config = await config_for_period(company_id, period)
+    if not config:
+        raise HTTPException(status_code=409, detail="No TPSC configuration governs this month yet")
+    if (await period_status(company_id, period))["status"] == PERIOD_PUBLISHED:
+        raise HTTPException(status_code=409, detail=f"{period} is published. Reopen it to refresh values.")
+
+    verticals = [v for v in config.get("verticals") or [] if v.get("active", True)]
+    rules = config.get("rules") or {}
+    coll = get_collection(COLL_TPSC_VALUES)
+    stored = {_cell_key(d.get("vertical_id"), d.get("metric_key")): d
+              for d in await load_values(company_id, period)}
+    people_cache: dict = {}
+    now = _now()
+    report = []
+    totals = {"updated": 0, "overrides_kept": 0, "ok": 0, "pending": 0, "na": 0}
+
+    for m in config.get("metrics") or []:
+        stype = (m.get("source") or {}).get("type", SOURCE_MANUAL)
+        if not m.get("active", True) or stype not in SOURCES:
+            continue
+        targets = [None] if m.get("scope") == SCOPE_COMPANY else \
+            [v["id"] for v in verticals if _applies(m, v)]
+        ctx = SourceContext(company_id=str(company_id), period=period, verticals=verticals,
+                            rules=rules, targets=targets, _people=people_cache.get("people"))
+        entry = {"metric_key": m["key"], "source": stype, "cells": len(targets),
+                 "ok": 0, "pending": 0, "na": 0, "overrides_kept": 0, "error": None}
+        try:
+            fetched = await SOURCES[stype](ctx, (m.get("source") or {}).get("params") or {})
+        except Exception as e:  # one bad adapter must not stop the rest
+            entry["error"] = str(e)
+            report.append(entry)
+            continue
+        if ctx._people is not None:
+            people_cache["people"] = ctx._people
+        for t in targets:
+            got = fetched.get(t) or {"value": None, "status": VALUE_PENDING, "detail": {}}
+            current = stored.get((t, m["key"])) or {}
+            update = {"auto_value": got["value"], "auto_status": got["status"],
+                      "auto_detail": got.get("detail") or {}, "synced_at": now}
+            if current.get("origin") == ORIGIN_OVERRIDE:
+                entry["overrides_kept"] += 1
+            else:
+                update.update({"value": got["value"], "status": got["status"], "origin": ORIGIN_AUTO,
+                               "note": None, "updated_by": "system", "updated_by_name": "Sync",
+                               "updated_at": now})
+            await coll.update_one(
+                {"company_id": str(company_id), "period": period, "vertical_id": t, "metric_key": m["key"]},
+                {"$set": update,
+                 "$setOnInsert": {"company_id": str(company_id), "period": period,
+                                  "vertical_id": t, "metric_key": m["key"], "created_at": now}},
+                upsert=True)
+            entry[got["status"]] = entry.get(got["status"], 0) + 1
+        for k in ("ok", "pending", "na", "overrides_kept"):
+            totals[k] += entry[k]
+        totals["updated"] += len(targets)
+        report.append(entry)
+
+    await audit(company_id, user, "values_synced", "values",
+                {"period": period, **totals, "errors": [r["metric_key"] for r in report if r["error"]]})
+    return {"period": period, "config_version": config.get("version"), "totals": totals,
+            "metrics": report, "synced_at": _iso(now)}
+
+
+# ─────────────────────────────────────────────────────────────
 # Live scorecard
 # ─────────────────────────────────────────────────────────────
 def _filter_result(result: dict, flags: dict) -> dict:

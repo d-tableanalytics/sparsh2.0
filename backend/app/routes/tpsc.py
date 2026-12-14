@@ -163,6 +163,17 @@ async def put_entries(body: EntriesIn, company_id: Optional[str] = None,
                                      [c.model_dump() for c in body.cells])
 
 
+@router.post("/entries/sync")
+async def sync_entries(period: str, company_id: Optional[str] = None,
+                       current_user: dict = Depends(get_current_user)):
+    """Refresh module-fed cells (COLA forms, Leadership) for a month. Staff and the MD only:
+    it touches every vertical. Overridden cells keep their value."""
+    flags = await tpsc_access.require(current_user, company_id, "can_enter")
+    if not (flags.get("is_staff") or flags.get("is_md")):
+        raise HTTPException(status_code=403, detail="Only the MD or a Sparsh admin can refresh TPSC values")
+    return await entrysvc.sync(flags["company_id"], period, current_user)
+
+
 # ─── Scorecard ────────────────────────────────────────────────
 @router.get("/scorecard")
 async def get_scorecard(company_id: Optional[str] = None, period: Optional[str] = None,
