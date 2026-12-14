@@ -194,6 +194,8 @@ const Sidebar = ({ isMobileOpen, setIsMobileOpen, onWidthChange }) => {
     return () => { alive = false; };
   }, [user?._id, tpscVisible]);
   const tpscSubmodules = [
+    // Data Entry: staff, the MD, assigned entry users, and HODs allowed to view their verticals.
+    ...(tpscAccess?.can_view ? [{ name: 'Data Entry', path: '/tpsc/entry', icon: ClipboardList }] : []),
     ...(tpscAccess?.can_configure ? [{ name: 'Setup', path: '/tpsc/setup', icon: SlidersHorizontal }] : []),
   ];
 
