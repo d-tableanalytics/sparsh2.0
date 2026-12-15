@@ -217,6 +217,55 @@ async def main():
     check("the download is audited", any(a["action"] == "department report downloaded" for a in store["idf_audit"].docs))
     await refused("the HOD downloads HR's", DR.department_pdf(HOD["Sales"], str(DA["HR"]), None, None), 403)
     await refused("an unknown format", DR.department_export(MD, str(DA["Sales"]), None, None, "docx"), 422)
+    from pypdf import PdfReader
+    import io as _io0
+    page = PdfReader(_io0.BytesIO(pdf)).pages[0].mediabox
+    check("the PDF is A4 portrait (210 × 297 mm)",
+          (round(float(page.width) / 72 * 25.4), round(float(page.height) / 72 * 25.4)) == (210, 297))
+
+    section("An HOD downloads only their own department's report")
+    for fmt in ("pdf", "xlsx", "csv"):
+        fn, _data, _m = await DR.department_export(HOD["Sales"], str(DA["Sales"]), None, None, fmt)
+        check(f"Sales HOD: own report as {fmt.upper()}", fn == f"Department_Report_Sales_{period}.{fmt}")
+        for other in ("HR", "Ops"):
+            await refused(f"Sales HOD downloads {other}'s as {fmt.upper()}",
+                          DR.department_export(HOD["Sales"], str(DA[other]), None, None, fmt), 403)
+    await refused("…naming their own company does not help",
+                  DR.department_export(HOD["Sales"], str(DA["HR"]), None, CA, "xlsx"), 403)
+    await refused("Beta's HOD downloads Alpha's Sales", DR.department_export(HOD_B["Sales"], str(DA["Sales"]), None, CA, "pdf"), 404)
+    await refused("Beta's MD downloads Alpha's Sales", DR.department_export(MD_B, str(DA["Sales"]), None, CA, "csv"), 404)
+    await refused("HR (no report access) downloads one", DR.department_export(HRM, str(DA["Sales"]), None, None, "pdf"), 403)
+    await refused("an employee downloads one", DR.department_export(EMP, str(DA["Sales"]), None, None, "pdf"), 403)
+    fn, _d, _m = await DR.department_export(MD, str(DA["HR"]), None, None, "csv")
+    check("the MD downloads any department of their company", fn == f"Department_Report_HR_{period}.csv")
+    import app.routes.idf as R
+    resp = await R.idf_dept_report_pdf(str(DA["Sales"]), None, None, current_user=HOD["Sales"])
+    check("the old /pdf route still serves the HOD's own PDF", resp.media_type == "application/pdf")
+    resp = await R.idf_dept_report_export(str(DA["Sales"]), None, None, "xlsx", current_user=HOD["Sales"])
+    check("/export?format=xlsx serves an Excel file", "spreadsheetml" in resp.media_type
+          and f"Department_Report_Sales_{period}.xlsx" in resp.headers["content-disposition"])
+    try:
+        await R.idf_dept_report_export(str(DA["HR"]), None, None, "pdf", current_user=HOD["Sales"])
+        check("/export refuses the Sales HOD HR's report", False)
+    except Exception as e:
+        check("/export refuses the Sales HOD HR's report (403)", getattr(e, "status_code", None) == 403)
+    y, m = map(int, period.split("-"))
+    nxt = f"{y + (m == 12)}-{(m % 12) + 1:02d}"
+    open_c = await S.start_cycle(HRM, None, {"period": nxt, "reviews": [
+        {"receiver_dept_id": str(DA["Sales"]), "giver_dept_ids": [str(DA["HR"]), str(DA["Ops"])]}]})
+    await refused("the HOD downloads their own department for a cycle still collecting feedback",
+                  DR.department_export(HOD["Sales"], str(DA["Sales"]), open_c["id"], None, "pdf"), 409)
+    await refused("the MD downloads a cycle with no results yet",
+                  DR.department_export(MD, str(DA["Sales"]), open_c["id"], None, "pdf"), 409)
+    await S.submit(HOD["HR"], {"giver_dept_id": str(DA["HR"]), "receiver_dept_id": str(DA["Sales"]),
+                               "ratings": dict(zip(codes, [4, 4, 4, 4])), "comments": {},
+                               "strength": "Quick replies", "improvement": "Plan earlier"})
+    prov = await DR.department_report(MD, str(DA["Sales"]), open_c["id"], None)
+    check("the MD sees provisional scores on the page", prov["cycle"]["provisional"] and prov["rated"])
+    await refused("…but downloads only a completed cycle (as the page shows no button)",
+                  DR.department_export(MD, str(DA["Sales"]), open_c["id"], None, "xlsx"), 409)
+    fn, _d, _m = await DR.department_export(HOD["Sales"], str(DA["Sales"]), None, None, "pdf")
+    check("with no cycle named, the HOD still gets their latest completed report", fn == f"Department_Report_Sales_{period}.pdf")
 
     # ─────────────────────────────────────────────────────────────
     # Gamma: 5 departments, HR rated by 4 — aliases, strongest / ties, totals, Excel and CSV.

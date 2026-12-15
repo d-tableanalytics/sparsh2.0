@@ -197,11 +197,16 @@ const IdfDeptReport = () => {
     setMenu(null);
     setDownloading(format);
     try {
-      const res = await downloadIdfDeptReport({ deptId, cycleId: rep.cycle.id, companyId: companyId || undefined }, format);
+      // The department and cycle on screen (not the URL, which may already point at the next one
+      // while it loads); the server checks again that the caller may download it.
+      const res = await downloadIdfDeptReport({ deptId: rep.department.id, cycleId: rep.cycle.id, companyId: companyId || undefined }, format);
       const safe = name.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'Department';
       saveBlob(res.data, `Department_Report_${safe}_${rep.cycle.period}.${format}`);
-    } catch {
-      showError('Could not download the report.');
+    } catch (e) {
+      // A refused download comes back as a blob holding the server's JSON reason.
+      let detail = null;
+      try { detail = JSON.parse(await e?.response?.data?.text?.())?.detail; } catch { /* not JSON */ }
+      showError(typeof detail === 'string' ? detail : 'Could not download the report.');
     } finally {
       setDownloading(null);
     }

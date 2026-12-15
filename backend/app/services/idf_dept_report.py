@@ -269,6 +269,9 @@ async def department_export(user: dict, dept_id: str, cycle_id: Optional[str], c
     rep = await department_report(user, dept_id, cycle_id, company_id)
     if not rep.get("cycle") or not rep.get("rated"):
         raise HTTPException(status_code=409, detail="There are no results for this department in this cycle.")
+    if rep["cycle"].get("provisional"):
+        # As on the page: a report is downloaded once the cycle is completed, not while scores move.
+        raise HTTPException(status_code=409, detail="The report can be downloaded once the cycle is completed.")
     company_name = await _company_name(rep["company_id"])
     sections = export_sections(rep, company_name)
     data = {"pdf": render_pdf, "xlsx": render_xlsx, "csv": render_csv}[fmt](rep, company_name, sections)
@@ -492,10 +495,43 @@ def _subtitle(rep: dict, company_name: str) -> str:
     return (f"{company_name} · Inter-Departmental Feedback · {period_label(rep['cycle']['period'])} · Confidential")
 
 
+def _pdf_layout(header: list, rows: list, weights: list, page_w: float):
+    """(font size, cell padding, column widths) for one table on the page width.
+
+    Every column is at least as wide as its longest single word (measured in bold, the widest
+    case), so no word is ever cut in the middle; the space left is shared by the weights. A wide
+    table steps the font down (8 → 6 pt) until it fits; if even 6 pt cannot hold every word, the
+    weights alone decide (the text then wraps inside its words)."""
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+    cols = len(header)
+    weights = weights if weights and len(weights) == cols else [1] * cols
+    tw = float(sum(weights))
+    for fs, pad in ((8, 4), (7.5, 3.5), (7, 3), (6.5, 2.5), (6, 2)):
+        mins = []
+        for j in range(cols):
+            words = str(header[j]).split()
+            for r in rows:
+                if j < len(r) and r[j] is not None:
+                    words += str(r[j]).split()
+            longest = max((stringWidth(x, "Helvetica-Bold", fs) for x in words), default=0)
+            mins.append(longest + 2 * pad + 1)
+        if sum(mins) <= page_w:
+            # Each column its share by weight, never below its minimum; the columns given more
+            # than their minimum give back the overflow in proportion to that surplus.
+            want = [max(m, page_w * w / tw) for m, w in zip(mins, weights)]
+            over = sum(want) - page_w
+            surplus = sum(x - m for x, m in zip(want, mins))
+            if over > 0 and surplus > 0:
+                want = [x - over * (x - m) / surplus for x, m in zip(want, mins)]
+            return fs, pad, want
+    return 6, 2, [page_w * w / tw for w in weights]
+
+
 def render_pdf(rep: dict, company_name: str, sections: Optional[List[dict]] = None) -> bytes:
+    """The report on A4 portrait (210 × 297 mm), page numbers in the footer."""
     import io
     from reportlab.lib import colors
-    from reportlab.lib.pagesizes import A4, landscape
+    from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import getSampleStyleSheet
     from reportlab.lib.units import mm
     from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
@@ -506,22 +542,27 @@ def render_pdf(rep: dict, company_name: str, sections: Optional[List[dict]] = No
     small = styles["BodyText"].clone("small", fontSize=8, leading=10)
     fill = {k: colors.HexColor("#" + v) for k, v in _BAND_HEX.items()}
     total_fill = colors.HexColor("#EEF0F6")
-    page_w = landscape(A4)[0] - 24 * mm
+    margin = 12 * mm
+    page_w = A4[0] - 2 * margin
+    cell_styles = {}
 
-    def cell(v, bold=False):
+    def cell(v, style, bold=False):
         txt = "" if v is None else escape(str(v)).replace("\n", "<br/>")
-        return Paragraph(f"<b>{txt}</b>" if bold else txt, small)
+        return Paragraph(f"<b>{txt}</b>" if bold else txt, style)
 
     def table(sec):
         rows = sec["rows"]
         n_tot = sec.get("total_rows", 0)
         first_tot = len(rows) - n_tot + 1          # table row index (header is 0)
-        data = [[cell(h, True) for h in sec["header"]]]
+        fs, pad, widths = _pdf_layout(sec["header"], rows, sec.get("widths"), page_w)
+        st = cell_styles.setdefault(fs, styles["BodyText"].clone(f"cell{fs}", fontSize=fs, leading=fs + 2))
+        data = [[cell(h, st, True) for h in sec["header"]]]
         for i, r in enumerate(rows, start=1):
-            data.append([cell(v, bold=i >= first_tot and n_tot) for v in r])
-        w = sec.get("widths") or [1] * len(sec["header"])
-        t = Table(data, colWidths=[page_w * x / sum(w) for x in w], repeatRows=1)
+            data.append([cell(v, st, bold=bool(n_tot) and i >= first_tot) for v in r])
+        t = Table(data, colWidths=widths, repeatRows=1)
         stl = [("GRID", (0, 0), (-1, -1), 0.4, colors.grey), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+               ("LEFTPADDING", (0, 0), (-1, -1), pad), ("RIGHTPADDING", (0, 0), (-1, -1), pad),
+               ("TOPPADDING", (0, 0), (-1, -1), 2.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 2.5),
                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#DDE3FF"))]
         if n_tot:
             stl.append(("BACKGROUND", (0, first_tot), (-1, len(rows)), total_fill))
@@ -550,7 +591,7 @@ def render_pdf(rep: dict, company_name: str, sections: Optional[List[dict]] = No
             # Item / value pairs side by side, two per line, so the summary stays short.
             half = (len(sec["rows"]) + 1) // 2
             left, right = sec["rows"][:half], sec["rows"][half:] + [["", ""]] * (half - len(sec["rows"][half:]))
-            story.append(table({**sec, "header": ["Item", "Value", "Item", "Value"], "widths": [1.25, 1.75, 1.25, 1.75],
+            story.append(table({**sec, "header": ["Item", "Value", "Item", "Value"], "widths": [1.2, 1.8, 1.2, 1.8],
                                 "rows": [a + b for a, b in zip(left, right)]}))
         elif sec["rows"]:
             story.append(table(sec))
@@ -559,10 +600,21 @@ def render_pdf(rep: dict, company_name: str, sections: Optional[List[dict]] = No
         if sec.get("note"):
             story += [Spacer(1, 1.5 * mm), Paragraph(escape(sec["note"]), small)]
     story += [Spacer(1, 4 * mm), Paragraph(escape(rep["no_retaliation"]), small)]
+    footer = f"{name} — Department Report · {period_label(rep['cycle']['period'])} · Confidential"
+
+    def on_page(canvas, doc):
+        canvas.saveState()
+        canvas.setFont("Helvetica", 7)
+        canvas.setFillColor(colors.HexColor("#666666"))
+        canvas.drawString(margin, 7 * mm, footer)
+        canvas.drawRightString(A4[0] - margin, 7 * mm, f"Page {doc.page}")
+        canvas.restoreState()
+
     buf = io.BytesIO()
-    SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=12 * mm, rightMargin=12 * mm,
-                      topMargin=12 * mm, bottomMargin=12 * mm,
-                      title=f"{name} — Department Report", author=company_name).build(story)
+    SimpleDocTemplate(buf, pagesize=A4, leftMargin=margin, rightMargin=margin,
+                      topMargin=12 * mm, bottomMargin=14 * mm,
+                      title=f"{name} — Department Report", author=company_name).build(
+        story, onFirstPage=on_page, onLaterPages=on_page)
     return buf.getvalue()
 
 
@@ -682,6 +734,7 @@ def render_xlsx(rep: dict, company_name: str, sections: Optional[List[dict]] = N
         if sec.get("kv"):
             ws.column_dimensions["A"].width = 38
         ws.freeze_panes = ws.cell(row=hr + 1, column=2 if len(sec["header"]) > 4 else 1)
+        ws.page_setup.paperSize = ws.PAPERSIZE_A4          # printed: A4, wide sheets landscape, fit to width
         ws.page_setup.orientation = "landscape"
         ws.page_setup.fitToWidth = 1
         ws.page_setup.fitToHeight = 0
