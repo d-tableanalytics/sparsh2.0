@@ -97,7 +97,7 @@ import { canOpenNotificationTemplates } from '../../utils/notifyTemplateAccess';
 import { getMyFormAssignments } from '../../services/tpmsFormsApi';
 import { getIdfAccess } from '../../services/idfApi';
 import { getTpscAccess } from '../../services/tpscApi';
-import { canSeeTpscModule } from '../../features/tpsc/tpscKit';
+import { canSeeTpscModule, isStaffAdmin as isStaffAdminUser } from '../../features/tpsc/tpscKit';
 
 import logo1 from '../../assets/Sparsh Magic  Logo PNG1.png';
 import logo2 from '../../assets/Sparsh Magic  Logo PNG2.png';
@@ -193,13 +193,17 @@ const Sidebar = ({ isMobileOpen, setIsMobileOpen, onWidthChange }) => {
       .catch(() => { if (alive) setTpscAccess(null); });
     return () => { alive = false; };
   }, [user?._id, tpscVisible]);
-  const tpscSeesScorecard = !!tpscAccess && (tpscAccess.is_staff || tpscAccess.is_md
-    || tpscAccess.visible_verticals === 'all' || (tpscAccess.visible_verticals || []).length > 0);
+  // Sparsh Super Admin / Admin hold every TPSC capability for every company (the server says
+  // the same), so their menu never waits on — or disappears with — the access call. Client
+  // users get exactly what the server grants.
+  const tpscStaff = isStaffAdminUser(user);
+  const tpscSeesScorecard = tpscStaff || (!!tpscAccess && (tpscAccess.is_md
+    || tpscAccess.visible_verticals === 'all' || (tpscAccess.visible_verticals || []).length > 0));
   const tpscSubmodules = [
     ...(tpscSeesScorecard ? [{ name: 'Scorecard', path: '/tpsc', icon: BarChart3, end: true }] : []),
     // Data Entry: staff, the MD, assigned entry users, and HODs allowed to view their verticals.
-    ...(tpscAccess?.can_view ? [{ name: 'Data Entry', path: '/tpsc/entry', icon: ClipboardList }] : []),
-    ...(tpscAccess?.can_configure ? [{ name: 'Setup', path: '/tpsc/setup', icon: SlidersHorizontal }] : []),
+    ...(tpscStaff || tpscAccess?.can_view ? [{ name: 'Data Entry', path: '/tpsc/entry', icon: ClipboardList }] : []),
+    ...(tpscStaff || tpscAccess?.can_configure ? [{ name: 'Setup', path: '/tpsc/setup', icon: SlidersHorizontal }] : []),
   ];
 
   // Client-side users share the SMOPS submodules (Dashboard, HOD Activity, Employee Task,
