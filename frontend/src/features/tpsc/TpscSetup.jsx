@@ -74,15 +74,15 @@ const StartDraft = ({ active, templates, staff, companyId, busy, onStart }) => {
 };
 
 // Mounted only while open, so every opening starts from a fresh month and note.
-const ActivateModal = ({ onClose, onConfirm, busy, validation, minMonth, activeFrom }) => {
-  const [month, setMonth] = useState(minMonth);
+const ActivateModal = ({ onClose, onConfirm, busy, validation, minMonth, defaultMonth, activeFrom }) => {
+  const [month, setMonth] = useState(defaultMonth);
   const [note, setNote] = useState('');
   return (
     <Modal isOpen onClose={onClose} title="Activate this draft">
       <div className="space-y-4">
         <label className="space-y-1 block">
           <span className={LABEL}>Applies from</span>
-          <input type="month" className={`${FIELD} w-full`} value={month} min={minMonth} onChange={(e) => setMonth(e.target.value)} />
+          <input type="month" className={`${FIELD} w-full`} value={month} min={minMonth || undefined} onChange={(e) => setMonth(e.target.value)} />
           <span className="block text-[11px] text-[var(--text-muted)]">
             Months before keep {activeFrom ? `the version active from ${monthName(activeFrom)}` : 'no setup'}. Published months never change.
           </span>
@@ -226,12 +226,17 @@ const TpscSetup = () => {
     if (r) getTpscTemplates(cid).then(({ data }) => setTemplates(data?.templates || [])).catch(() => {});
   };
 
+  // The earliest month a draft may take effect from — the same rule the server enforces: after
+  // the last published month and not before the active version's own month. Past months are
+  // allowed (backfilling history, e.g. the client's Jun–Sep sheet); without any floor the picker
+  // simply opens on the current month.
   const minMonth = (() => {
-    const floors = [currentPeriod()];
+    const floors = [];
     if (lastPublished) floors.push(addMonths(lastPublished, 1));
     if (active?.effective_from) floors.push(active.effective_from);
-    return floors.sort().pop();
+    return floors.sort().pop() || '';
   })();
+  const defaultMonth = minMonth && minMonth > currentPeriod() ? minMonth : currentPeriod();
 
   const counts = draft ? {
     verticals: (draft.verticals || []).length, metrics: (draft.metrics || []).length, nodes: (draft.nodes || []).length,
@@ -306,7 +311,7 @@ const TpscSetup = () => {
 
       {activating && (
         <ActivateModal onClose={() => setActivating(false)} onConfirm={activate} busy={busy}
-          validation={validation} minMonth={minMonth} activeFrom={active?.effective_from} />
+          validation={validation} minMonth={minMonth} defaultMonth={defaultMonth} activeFrom={active?.effective_from} />
       )}
     </div>
   );
