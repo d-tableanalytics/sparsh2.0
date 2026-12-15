@@ -645,6 +645,31 @@ async def update_schedule(user: dict, event_id: str, payload: dict) -> dict:
             import logging
             logging.getLogger(__name__).warning(f"TPMS cancel notify failed for {event_id}: {exc}")
 
+    # Doers added by this edit (or by an earlier one, before this fix) never got a form link:
+    # links are minted only by the schedule mail at creation. Issue the missing links now and
+    # mail the schedule to THOSE doers only — the people already holding a link, and the staff
+    # side, are not mailed again. create_assignment is idempotent, so no one gets a second URL.
+    merged = {**doc, **updates}
+    if payload.get("member_ids") is not None \
+            and merged.get("tpms_status") not in (STATUS_CANCELLED, STATUS_COMPLETED):
+        try:
+            from app.services.tpms_form_link_service import doers_missing_links
+            missing = await doers_missing_links(merged)
+            if missing:
+                from app.services.tpms_notify_service import (
+                    notify_schedule, _enqueue_status_mail, EVENT_SCHEDULE,
+                )
+                ev = {**merged, "_id": str(doc["_id"]),
+                      "assigned_member_ids": missing, "coach_ids": []}
+                if not _enqueue_status_mail(ev, EVENT_SCHEDULE, "Scheduled", None):
+                    await notify_schedule(ev)
+                # The tracker rows (Success-Measure / Employee Activity) were also written only
+                # at creation; give the added doers theirs. Duplicates are ignored by the index.
+                await write_tracker_rows([{**merged, "assigned_member_ids": missing}],
+                                         [str(doc["_id"])])
+        except Exception as exc:
+            logger.error(f"TPMS form links for added doers failed on {event_id}: {exc}")
+
     tracker_set = {"updated_at": datetime.utcnow()}
     if moved:
         tracker_set.update({"date": new_date, "period": period_from_date(new_date),

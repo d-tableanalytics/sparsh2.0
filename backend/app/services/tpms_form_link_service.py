@@ -300,6 +300,41 @@ async def assignments_for_event(event: dict, actor: Optional[dict] = None) -> li
     return out
 
 
+async def doers_missing_links(event: dict) -> list:
+    """The event's selected doers who do NOT yet hold a link for every form the activity needs.
+
+    Links are minted by the schedule mail, which runs once, at creation. A doer added later by
+    editing the schedule therefore never got one — the edit saved them onto the event and
+    stopped there. Asking "who is still missing a link" rather than "who was just added" also
+    repairs events edited before this fix: re-saving the schedule issues the missing links.
+
+    Empty for a non-form activity. Doers without an email are left out, as in
+    eligible_respondents: there is nowhere to send their link.
+    """
+    from app.models.forms import ACTIVITY_FORM_MAP
+
+    forms = ACTIVITY_FORM_MAP.get(event.get("activity") or "") or []
+    company_id = str(event.get("company_id") or "")
+    period = str(event.get("start") or "")[:7]
+    member_ids = [str(m) for m in (event.get("assigned_member_ids") or []) if str(m)]
+    if not forms or not company_id or len(period) != 7 or not member_ids:
+        return []
+
+    rows = await get_collection(ASSIGNMENT_COLLECTION).find(
+        {"company_id": company_id, "period": period, "form_type": {"$in": list(forms)},
+         "respondent_id": {"$in": member_ids}},
+        {"respondent_id": 1, "form_type": 1}).to_list(2000)
+    held: dict = {}
+    for r in rows:
+        held.setdefault(str(r.get("respondent_id")), set()).add(r.get("form_type"))
+    missing = [m for m in member_ids if not set(forms) <= held.get(m, set())]
+    if not missing:
+        return []
+
+    people = await eligible_respondents(company_id, forms[0], missing)
+    return [str(p["_id"]) for p in people]
+
+
 async def existing_links_for(event: dict, respondent_id: str) -> list:
     """This respondent's ALREADY-ISSUED links for the event's forms, in the activity's order.
 
