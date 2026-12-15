@@ -8,7 +8,7 @@
   POST /idf/cycles/{id}/cancel
   GET  /idf/my-forms, POST /idf/submit      the HOD's forms for the open cycle
   GET  /idf/dashboard                       the complete management dashboard — MD only
-  GET  /idf/department-report[/options|/pdf] one department's results — MD / Sparsh Admin any, HOD own
+  GET  /idf/department-report[/options|/export|/pdf] one department's results — MD / Sparsh Admin any, HOD own
   GET  /idf/reports/{cycle_id}/{kind}       compiled | analysis | pdf — MD only
   GET  /idf/actions, PATCH /idf/actions/{id} action plans — MD, TPS Coordinator, owners (their own)
 """
@@ -246,14 +246,23 @@ async def idf_dept_report(dept_id: str = Query(...), cycle_id: Optional[str] = Q
     return await idf_dept_report.department_report(current_user, dept_id, cycle_id, company_id)
 
 
+@router.get("/department-report/export")
+async def idf_dept_report_export(dept_id: str = Query(...), cycle_id: Optional[str] = Query(None),
+                                 company_id: Optional[str] = Query(None), format: str = Query("pdf"),
+                                 current_user: dict = Depends(get_current_user)):
+    """The Department Report as PDF, Excel (xlsx) or CSV — the same cut-down report the caller sees."""
+    from app.services import idf_dept_report
+    fname, data, media = await idf_dept_report.department_export(current_user, dept_id, cycle_id, company_id, format)
+    return StreamingResponse(io.BytesIO(data), media_type=media,
+                             headers={"Content-Disposition": f'attachment; filename="{fname}"',
+                                      "Cache-Control": "no-store"})
+
+
 @router.get("/department-report/pdf")
 async def idf_dept_report_pdf(dept_id: str = Query(...), cycle_id: Optional[str] = Query(None),
                               company_id: Optional[str] = Query(None), current_user: dict = Depends(get_current_user)):
-    from app.services import idf_dept_report
-    fname, data = await idf_dept_report.department_pdf(current_user, dept_id, cycle_id, company_id)
-    return StreamingResponse(io.BytesIO(data), media_type="application/pdf",
-                             headers={"Content-Disposition": f'attachment; filename="{fname}"',
-                                      "Cache-Control": "no-store"})
+    """Kept for older clients: the same as /department-report/export?format=pdf."""
+    return await idf_dept_report_export(dept_id, cycle_id, company_id, "pdf", current_user)
 
 
 @router.get("/reports/{cycle_id}/{kind}")
