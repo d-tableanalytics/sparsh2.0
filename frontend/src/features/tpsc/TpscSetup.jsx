@@ -13,10 +13,12 @@ import {
   getTpscVersions, newTpscDraft, saveTpscDraft, validateTpscDraft,
 } from '../../services/tpscApi';
 import {
-  BTN, BTN_PRIMARY, CARD, FIELD, LABEL, addMonths, currentPeriod, dateTime, errList, errText,
+  BTN, BTN_PRIMARY, CARD, FIELD, addMonths, currentPeriod, dateTime, errList, errText,
   isStaffAdmin, monthName, useTpscAccess,
 } from './tpscKit';
 import { CompanyBar, Notice, Tabs, ValidationPanel } from './TpscBits';
+import { Field, HelpLauncher, PageGuide } from './TpscHelp.jsx';
+import { setupGuideStep } from './tpscHelpText.js';
 import { structureOf, toPayload } from './setup/draftOps';
 import VerticalsTab from './setup/VerticalsTab';
 import MetricsTab from './setup/MetricsTab';
@@ -80,18 +82,18 @@ const ActivateModal = ({ onClose, onConfirm, busy, validation, minMonth, default
   return (
     <Modal isOpen onClose={onClose} title="Activate this draft">
       <div className="space-y-4">
-        <label className="space-y-1 block">
-          <span className={LABEL}>Applies from</span>
-          <input type="month" className={`${FIELD} w-full`} value={month} min={minMonth || undefined} onChange={(e) => setMonth(e.target.value)} />
+        <div className="space-y-1">
+          <Field label="Applies from" tip="activate.from">
+            <input type="month" className={`${FIELD} w-full`} value={month} min={minMonth || undefined} onChange={(e) => setMonth(e.target.value)} />
+          </Field>
           <span className="block text-[11px] text-[var(--text-muted)]">
             Months before keep {activeFrom ? `the version active from ${monthName(activeFrom)}` : 'no setup'}. Published months never change.
           </span>
-        </label>
-        <label className="space-y-1 block">
-          <span className={LABEL}>Note (optional)</span>
+        </div>
+        <Field label="Note (optional)" tip="activate.note">
           <input className={`${FIELD} w-full`} value={note} maxLength={500} placeholder="What changed and why"
             onChange={(e) => setNote(e.target.value)} />
-        </label>
+        </Field>
         {validation?.warnings?.length > 0 && <ValidationPanel validation={{ errors: [], warnings: validation.warnings }} />}
         <div className="flex justify-end gap-2">
           <button type="button" className={BTN} onClick={onClose}>Cancel</button>
@@ -245,6 +247,7 @@ const TpscSetup = () => {
   return (
     <div className="space-y-5">
       <DashboardHero icon={SlidersHorizontal} title="TPSC Setup" subtitle="Verticals, metrics, score tree and rules — versioned per company">
+        <HelpLauncher page="setup" />
         {ready && access.can_configure && <HeroButton icon={RefreshCw} onClick={load}>Refresh</HeroButton>}
         {draft && <HeroButton icon={Save} onClick={save}>{busy ? 'Saving…' : dirty ? 'Save draft *' : 'Save draft'}</HeroButton>}
       </DashboardHero>
@@ -261,6 +264,7 @@ const TpscSetup = () => {
 
       {ready && access.can_configure && !loading && (
         <>
+          <PageGuide page="setup" current={setupGuideStep({ hasDraft: !!draft, tab })} />
           <div className={`${CARD} p-4 flex flex-wrap items-center gap-x-6 gap-y-2 text-[12.5px]`}>
             <span><b>Active:</b> {active ? `v${active.version} from ${monthName(active.effective_from)}` : 'none yet'}</span>
             <span><b>Draft:</b> {draft ? `v${draft.version}${dirty ? ' (unsaved changes)' : ''} · saved ${dateTime(saved?.updated_at)}` : 'none'}</span>

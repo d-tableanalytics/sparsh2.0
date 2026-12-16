@@ -8,6 +8,7 @@ import {
   BTN, CARD, FIELD, addMonths, currentPeriod, errText, fmt, isStaffAdmin, monthName, saveBlob, useTpscAccess,
 } from './tpscKit';
 import { CompanyBar, Notice, Tabs } from './TpscBits';
+import { HelpLauncher, InfoTip, PageGuide } from './TpscHelp.jsx';
 import TrendChart from './scorecard/TrendChart';
 import SheetTable from './scorecard/SheetTable';
 import {
@@ -109,6 +110,7 @@ const TpscScorecard = () => {
     <div className="space-y-5">
       <DashboardHero icon={Trophy} title="Team Productivity Score Card" highlight={tabName || undefined}
         subtitle={`${monthName(start)} – ${monthName(end)}`}>
+        <HelpLauncher page="scorecard" />
         {ready && access.can_view && <HeroButton icon={RefreshCw} onClick={load}>Refresh</HeroButton>}
         {months.length > 0 && <HeroButton icon={FileSpreadsheet} onClick={excel}>{busy ? 'Working…' : 'Excel'}</HeroButton>}
         {months.length > 0 && <HeroButton icon={FileText} onClick={pdf}>PDF</HeroButton>}
@@ -122,12 +124,14 @@ const TpscScorecard = () => {
 
       {ready && access.can_view && (
         <>
+          <PageGuide page="scorecard" />
           <div className={`${CARD} p-3 flex flex-wrap items-center gap-2`}>
             <span className="text-[12px] font-black uppercase tracking-wide text-[var(--text-muted)]">From</span>
             <input type="month" className={FIELD} value={start} max={end} onChange={(e) => e.target.value && setStart(e.target.value)} aria-label="From month" />
             <span className="text-[12px] font-black uppercase tracking-wide text-[var(--text-muted)]">to</span>
             <input type="month" className={FIELD} value={end} min={start} onChange={(e) => e.target.value && setEnd(e.target.value)} aria-label="To month" />
             {[3, 6, 12].map((n) => <button key={n} type="button" className={BTN} onClick={() => setPreset(n)}>Last {n}</button>)}
+            <InfoTip id="score.range" label="Months" />
           </div>
           {start > end && <Notice tone="warn">The start month is after the end month.</Notice>}
           {loading && <p className="text-[12.5px] font-bold text-[var(--text-muted)]">Loading…</p>}

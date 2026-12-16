@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { MessageSquare, Zap, Lock } from 'lucide-react';
 import Modal from '../../../components/common/Modal';
-import { BTN, BTN_PRIMARY, CARD, FIELD, LABEL, TD, TH, dateTime, fmt } from '../tpscKit';
+import { BTN, BTN_PRIMARY, CARD, FIELD, TD, TH, dateTime, fmt } from '../tpscKit';
 import { Chip } from '../TpscBits';
+import { Field, InfoTip } from '../TpscHelp.jsx';
 import { cellKey, reasonText } from './entryKit';
 
 /* The entry grid: metrics × verticals, plus company-wide metrics as one column. Quick numeric
@@ -26,24 +27,24 @@ const CellDialog = ({ metric, cell, onClose, onApply }) => {
             {cell.synced_at && <p className="text-[var(--text-muted)]">Synced {dateTime(cell.synced_at)}</p>}
           </div>
         )}
-        <div className="flex flex-wrap gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <label className="inline-flex items-center gap-1.5 text-[12.5px] font-bold">
             <input type="radio" className="accent-[var(--accent-indigo)]" checked={status === 'ok'} onChange={() => setStatus('ok')} /> A value
           </label>
           <label className="inline-flex items-center gap-1.5 text-[12.5px] font-bold">
             <input type="radio" className="accent-[var(--accent-indigo)]" checked={status === 'na'} onChange={() => setStatus('na')} /> NA — no score this month
           </label>
+          <InfoTip id="entry.valueOrNa" label="A value or NA" />
         </div>
         {status === 'ok' && (
-          <label className="space-y-1 block">
-            <span className={LABEL}>{metric.value_type === 'points' ? `Points (of ${metric.max})` : 'Percentage'}</span>
+          <Field label={metric.value_type === 'points' ? `Points (of ${metric.max})` : 'Percentage'} tip="entry.value">
             <input type="number" step="any" min={0} className={`${FIELD} w-full`} value={value} onChange={(e) => setValue(e.target.value)} />
-          </label>
+          </Field>
         )}
-        <label className="space-y-1 block">
-          <span className={LABEL}>{auto ? 'Reason for overriding the module value (required)' : 'Note (optional)'}</span>
+        <Field label={auto ? 'Reason for overriding the module value (required)' : 'Note (optional)'}
+          tip={auto ? 'entry.overrideReason' : 'entry.note'}>
           <textarea rows={2} maxLength={500} className={`${FIELD} w-full`} value={note} onChange={(e) => setNote(e.target.value)} />
-        </label>
+        </Field>
         {cell.updated_by_name && <p className="text-[11px] text-[var(--text-muted)]">Last change: {cell.updated_by_name}, {dateTime(cell.updated_at)}</p>}
         <div className="flex flex-wrap justify-end gap-2">
           {auto && cell.origin === 'override' && (

@@ -1,6 +1,7 @@
 import React from 'react';
 import { CARD, TH, shortMonth } from '../tpscKit';
 import { Chip } from '../TpscBits';
+import { InfoTip } from '../TpscHelp.jsx';
 import { cellView, resultsFor } from './scoreKit';
 
 /* The scorecard as the client's sheet reads it: metrics then the score they feed, final score
@@ -19,12 +20,16 @@ const SheetTable = ({ months, rows, tab, root }) => {
         <table className="w-full" style={{ minWidth: 320 + months.length * 110 }}>
           <thead className="border-b border-[var(--border)]">
             <tr>
-              <th className={`${TH} sticky left-0 bg-[var(--bg-card)]`}>Metric / Score</th>
-              {months.map((m) => (
+              <th className={`${TH} sticky left-0 bg-[var(--bg-card)]`}>
+                <span className="inline-flex items-center gap-1">Metric / Score<InfoTip id="score.table" label="Metric / Score" /></span>
+              </th>
+              {months.map((m, i) => (
                 <th key={m.period} className={`${TH} text-center`}>
                   <div>{shortMonth(m.period)}</div>
-                  <div className="mt-1">
+                  <div className="mt-1 inline-flex items-center gap-1">
                     {m.provisional ? <Chip tone="indigo">Provisional</Chip> : <Chip tone="green">Published r{m.revision}</Chip>}
+                    {/* One ⓘ is enough: on the first month only. */}
+                    {i === 0 && <InfoTip id="score.monthStatus" label="Provisional or Published" />}
                   </div>
                 </th>
               ))}

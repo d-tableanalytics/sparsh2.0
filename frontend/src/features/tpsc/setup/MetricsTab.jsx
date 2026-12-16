@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Plus, Trash2, Building2 } from 'lucide-react';
-import { BTN, CARD, FIELD, LABEL, SOURCE_LABEL } from '../tpscKit';
+import { BTN, CARD, FIELD, SOURCE_LABEL } from '../tpscKit';
 import { Chip, Notice } from '../TpscBits';
+import { Field, FieldLabel, InfoTip } from '../TpscHelp.jsx';
 import {
   addDepartmentMetric, addMetric, moveTo, parentOf, removeMetric, updateMetric,
 } from './draftOps';
@@ -11,8 +12,16 @@ import {
 
 const FORM_TYPES = [['culture', 'Culture'], ['ownership', 'Ownership'], ['accountability', 'Accountability']];
 
-const Field = ({ label, children, className = '' }) => (
-  <label className={`space-y-1 ${className}`}><span className={LABEL}>{label}</span>{children}</label>
+/** A checkbox with its text and ⓘ (the ⓘ sits outside the <label> so it cannot toggle it). */
+const Check = ({ label, tip, checked, onChange }) => (
+  <div className="flex items-center gap-1.5 pt-5 text-[12.5px]">
+    <label className="flex items-center gap-2">
+      <input type="checkbox" className="accent-[var(--accent-indigo)]" checked={checked}
+        onChange={(e) => onChange(e.target.checked)} />
+      {label}
+    </label>
+    <InfoTip id={tip} label={label} />
+  </div>
 );
 
 const MetricEditor = ({ draft, setDraft, metric, people }) => {
@@ -25,13 +34,13 @@ const MetricEditor = ({ draft, setDraft, metric, people }) => {
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3 border-t border-[var(--border)] bg-[var(--input-bg)] px-4 py-3">
-      <Field label="Name" className="xl:col-span-2">
+      <Field label="Name" tip="metric.name" className="xl:col-span-2">
         <input className={`${FIELD} w-full`} value={m.label} maxLength={160} onChange={(e) => set({ label: e.target.value })} />
       </Field>
-      <Field label="Key (fixed)">
+      <Field label="Key (fixed)" tip="metric.key">
         <input className={`${FIELD} w-full opacity-70`} value={m.key} readOnly />
       </Field>
-      <Field label="Part of">
+      <Field label="Part of" tip="metric.partOf">
         <select className={`${FIELD} w-full`} value={parentOf(draft, m.key) || ''}
           onChange={(e) => setDraft(moveTo(draft, m.key, e.target.value || null))}>
           <option value="">— not scored —</option>
@@ -39,7 +48,7 @@ const MetricEditor = ({ draft, setDraft, metric, people }) => {
         </select>
       </Field>
 
-      <Field label="Scope">
+      <Field label="Scope" tip="metric.scope">
         <select className={`${FIELD} w-full`} value={m.scope}
           onChange={(e) => set({ scope: e.target.value, ...(e.target.value === 'company' ? { applies_to: 'all' } : {}) })}>
           <option value="vertical">Each vertical has its own value</option>
@@ -47,7 +56,7 @@ const MetricEditor = ({ draft, setDraft, metric, people }) => {
         </select>
       </Field>
       <div className="space-y-1 xl:col-span-3">
-        <span className={LABEL}>Applies to</span>
+        <FieldLabel label="Applies to" tip="metric.appliesTo" />
         {m.scope === 'company' ? (
           <p className="text-[12px] text-[var(--text-muted)] py-2">Every vertical uses the same company value.</p>
         ) : (
@@ -73,29 +82,23 @@ const MetricEditor = ({ draft, setDraft, metric, people }) => {
         )}
       </div>
 
-      <Field label="Value is">
+      <Field label="Value is" tip="metric.valueType">
         <select className={`${FIELD} w-full`} value={m.value_type}
           onChange={(e) => set({ value_type: e.target.value, ...(e.target.value === 'percent' ? { max: 100 } : {}) })}>
           <option value="percent">A percentage (0–100)</option>
           <option value="points">Points out of a maximum</option>
         </select>
       </Field>
-      <Field label={m.value_type === 'points' ? 'Maximum points' : 'Maximum'}>
+      <Field label={m.value_type === 'points' ? 'Maximum points' : 'Maximum'} tip="metric.max">
         <input type="number" min={0.01} step="any" className={`${FIELD} w-full`} value={m.max}
           onChange={(e) => set({ max: Number(e.target.value) })} />
       </Field>
-      <label className="flex items-center gap-2 pt-5 text-[12.5px]">
-        <input type="checkbox" className="accent-[var(--accent-indigo)]" checked={m.cap !== false}
-          onChange={(e) => set({ cap: e.target.checked })} />
-        Cap values above the maximum
-      </label>
-      <label className="flex items-center gap-2 pt-5 text-[12.5px]">
-        <input type="checkbox" className="accent-[var(--accent-indigo)]" checked={!!m.required}
-          onChange={(e) => set({ required: e.target.checked })} />
-        Required before a month can be published
-      </label>
+      <Check label="Cap values above the maximum" tip="metric.cap" checked={m.cap !== false}
+        onChange={(v) => set({ cap: v })} />
+      <Check label="Required before a month can be published" tip="metric.required" checked={!!m.required}
+        onChange={(v) => set({ required: v })} />
 
-      <Field label="Value comes from" className="xl:col-span-2">
+      <Field label="Value comes from" tip="metric.source" className="xl:col-span-2">
         <select className={`${FIELD} w-full`} value={src}
           onChange={(e) => set({
             source: {
@@ -107,21 +110,17 @@ const MetricEditor = ({ draft, setDraft, metric, people }) => {
         </select>
       </Field>
       {src === 'cola_forms' && (
-        <Field label="Form">
+        <Field label="Form" tip="metric.form">
           <select className={`${FIELD} w-full`} value={m.source?.params?.form_type || 'culture'}
             onChange={(e) => set({ source: { type: 'cola_forms', params: { form_type: e.target.value } } })}>
             {FORM_TYPES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
           </select>
         </Field>
       )}
-      <label className="flex items-center gap-2 pt-5 text-[12.5px]">
-        <input type="checkbox" className="accent-[var(--accent-indigo)]" checked={m.active !== false}
-          onChange={(e) => set({ active: e.target.checked })} />
-        Active
-      </label>
+      <Check label="Active" tip="metric.active" checked={m.active !== false} onChange={(v) => set({ active: v })} />
 
       <div className="space-y-1 md:col-span-2 xl:col-span-4">
-        <span className={LABEL}>Who may enter it (besides the MD and Sparsh admins)</span>
+        <FieldLabel label="Who may enter it (besides the MD and Sparsh admins)" tip="metric.enterers" />
         <div className="flex flex-wrap items-center gap-1.5">
           {(m.entry_user_ids || []).map((id) => {
             const p = people.find((x) => x.id === id);
@@ -203,7 +202,7 @@ const MetricsTab = ({ draft, setDraft, departments, people }) => {
 
       <div className={`${CARD} p-4 grid grid-cols-1 lg:grid-cols-2 gap-4`}>
         <div className="space-y-2">
-          <span className={LABEL}>Add a department score</span>
+          <FieldLabel label="Add a department score" tip="metric.addDepartment" />
           <div className="flex flex-wrap gap-2">
             <select className={`${FIELD} min-w-[220px]`} value="" aria-label="Department"
               onChange={(e) => {
@@ -223,7 +222,7 @@ const MetricsTab = ({ draft, setDraft, departments, people }) => {
           </p>
         </div>
         <div className="space-y-2">
-          <span className={LABEL}>Add another metric</span>
+          <FieldLabel label="Add another metric" tip="metric.addOther" />
           <div className="flex flex-wrap gap-2">
             <input className={`${FIELD} flex-1 min-w-[180px]`} placeholder="Metric name" value={newLabel} maxLength={160}
               onChange={(e) => setNewLabel(e.target.value)} />

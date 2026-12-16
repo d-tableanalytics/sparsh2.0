@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { ArrowDown, ArrowUp, Plus, Trash2, X, Crown } from 'lucide-react';
-import { BTN, CARD, FIELD, LABEL, METHOD_LABEL } from '../tpscKit';
+import { BTN, CARD, FIELD, METHOD_LABEL } from '../tpscKit';
 import { Chip, Notice } from '../TpscBits';
+import { Field, FieldLabel, InfoTip } from '../TpscHelp.jsx';
 import {
   addNode, formulaText, labelOf, moveChild, moveTo, removeNode, unplaced, updateNode,
 } from './draftOps';
@@ -34,26 +35,29 @@ const NodeCard = ({ draft, setDraft, node, isRoot }) => {
         )}
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <label className="space-y-1">
-          <span className={LABEL}>How it combines its inputs</span>
+        <Field label="How it combines its inputs" tip="node.method">
           <select className={`${FIELD} w-full`} value={node.method} onChange={(e) => set({ method: e.target.value })}>
             {Object.entries(METHOD_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
           </select>
-        </label>
-        <label className="space-y-1">
-          <span className={LABEL}>When an input has no value</span>
-          <select className={`${FIELD} w-full`} value={node.na_policy || 'skip'} onChange={(e) => set({ na_policy: e.target.value })}>
-            <option value="skip">Leave it out</option>
-            <option value="zero">Count it as 0</option>
-          </select>
+        </Field>
+        <div className="space-y-1">
+          <Field label="When an input has no value" tip="node.na">
+            <select className={`${FIELD} w-full`} value={node.na_policy || 'skip'} onChange={(e) => set({ na_policy: e.target.value })}>
+              <option value="skip">Leave it out</option>
+              <option value="zero">Count it as 0</option>
+            </select>
+          </Field>
           <span className="block text-[11px] text-[var(--text-muted)]">{NA_HELP[node.na_policy || 'skip']}</span>
-        </label>
+        </div>
       </div>
       <div className="rounded-lg bg-[var(--input-bg)] px-3 py-2 text-[12px] text-[var(--text-main)]">
         <b>{node.label}</b> = {formulaText(draft, node)}
       </div>
       <div className="space-y-1.5">
-        <span className={LABEL}>Inputs</span>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <FieldLabel label="Inputs" tip="node.inputs" />
+          {weighted && <FieldLabel label="Weight (box next to each input)" tip="node.weight" />}
+        </div>
         {(node.children || []).map((c, i) => (
           <div key={c} className="flex items-center gap-2 rounded-lg border border-[var(--border)] px-2.5 py-1.5">
             <span className="flex-1 truncate text-[12.5px]">{labelOf(draft, c)}</span>
@@ -108,6 +112,7 @@ const TreeTab = ({ draft, setDraft }) => {
           onClick={() => { setDraft(addNode(draft, label.trim()).draft); setLabel(''); }}>
           <Plus size={13} /> Add score
         </button>
+        <InfoTip id="node.add" label="Add score" />
       </div>
     </div>
   );

@@ -72,6 +72,15 @@ Also touched: `main.py` (router), `app/db/mongodb.py` (`_ensure_tpsc_collections
 | `features/tpsc/TpscSetup.jsx` + `setup/*` | Setup: draft lifecycle, Verticals, Metrics, Score tree, Rules, Versions |
 | `features/tpsc/TpscEntry.jsx` + `entry/*` | Data Entry: grid, cell dialog, import, publish, reopen |
 | `features/tpsc/TpscScorecard.jsx` + `scorecard/*` | Scorecard: tabs, tiles, trend chart, sheet table, Excel/PDF |
+| `features/tpsc/tpscHelpText.js` | **Every word of in-app help**: field tips, page step guides, Help panels |
+| `features/tpsc/TpscHelp.jsx` | `InfoTip` (ⓘ), `Field` (label + ⓘ + control), `PageGuide`, `HelpLauncher` (Help panel) |
+
+**In-app help.** Each page has a Help button in its header (side panel: steps, worked example,
+questions, glossary), a "How this works" step guide (HRMS `ProcessGuide`, hideable, remembers
+that per page) and an ⓘ next to fields. To add a tip: add an entry to `TIPS` in
+`tpscHelpText.js` and pass its id (`<Field tip="…">` or `<InfoTip id="…">`). Write simple
+English with a made-up example; never client data. `tpscHelpText.test.js` fails if a screen
+uses a tip id that does not exist, if a tip is unused, or if the worked example does not add up.
 
 Routes `/tpsc`, `/tpsc/entry`, `/tpsc/setup` behind `RequireTpsc` (App.jsx); sidebar entries
 from `GET /tpsc/access` (Sidebar.jsx); module toggle on Company Details.
@@ -199,6 +208,8 @@ All self-contained (in-memory collections). From `backend/`, `PYTHONPATH=.`:
 | `tests/test_tpsc_periods.py` | Publish, lock, snapshot, reopen |
 | `tests/test_tpsc_excel.py` | Template, import, export |
 | `tests/test_tpsc_e2e.py` | The whole flow, toggles, concurrent draft / publish |
+
+Frontend: `npm test` in `frontend/` runs `features/tpsc/tpscHelpText.test.js` (help text).
 
 Also keep green: `app/services/hrms/tests/test_phase1_foundation.py` (flag declared on
 `UserResponse`) and `scripts/validate_irm_checklist.py` (shared form helper).

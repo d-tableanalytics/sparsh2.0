@@ -2,7 +2,14 @@ import React from 'react';
 import { Plus, Trash2, X } from 'lucide-react';
 import { BTN, CARD, FIELD, LABEL, TD, TH } from '../tpscKit';
 import { Notice } from '../TpscBits';
+import { InfoTip } from '../TpscHelp.jsx';
 import { addVertical, removeVertical, updateVertical } from './draftOps';
+
+const HeadTip = ({ label, tip }) => (
+  <th className={TH}>
+    <span className="inline-flex items-center gap-1">{label}<InfoTip id={tip} label={label} /></span>
+  </th>
+);
 
 /* Verticals of the company and the departments each one holds. A person belongs to a vertical
    through their department, which is how automatic COLA scores are split by vertical. */
@@ -53,8 +60,14 @@ const VerticalsTab = ({ draft, setDraft, departments }) => {
       <div className={`${CARD} overflow-x-auto`}>
         <table className="w-full min-w-[820px]">
           <thead className="border-b border-[var(--border)]">
-            <tr><th className={TH}>Order</th><th className={TH}>Code</th><th className={TH}>Name</th>
-              <th className={TH}>Departments</th><th className={TH}>Active</th><th className={TH} /></tr>
+            <tr>
+              <HeadTip label="Order" tip="vertical.order" />
+              <HeadTip label="Code" tip="vertical.code" />
+              <HeadTip label="Name" tip="vertical.name" />
+              <HeadTip label="Departments" tip="vertical.departments" />
+              <HeadTip label="Active" tip="vertical.active" />
+              <th className={TH}><span className="sr-only">Remove</span></th>
+            </tr>
           </thead>
           <tbody>
             {verticals.map((v) => (

@@ -13,6 +13,8 @@ import {
   saveBlob, useTpscAccess,
 } from './tpscKit';
 import { Chip, CompanyBar, Notice } from './TpscBits';
+import { HelpLauncher, InfoTip, PageGuide } from './TpscHelp.jsx';
+import { entryGuideStep } from './tpscHelpText.js';
 import EntryGrid from './entry/EntryGrid';
 import { ImportModal, PublishModal, ReopenModal } from './entry/EntryModals';
 import { cellKey, differs, indexCells, pendingRequired } from './entry/entryKit';
@@ -153,6 +155,7 @@ const TpscEntry = () => {
     <div className="space-y-5">
       <DashboardHero icon={ClipboardEdit} title="TPSC Data Entry" highlight={monthName(period)}
         subtitle="Enter, refresh and publish the month's values">
+        <HelpLauncher page="entry" />
         {ready && access.can_view && <HeroButton icon={RefreshCw} onClick={load}>Reload</HeroButton>}
         {dirty && <HeroButton icon={Save} onClick={save}>{busy ? 'Saving…' : `Save ${changed.length}`}</HeroButton>}
       </DashboardHero>
@@ -165,16 +168,29 @@ const TpscEntry = () => {
 
       {ready && access.can_view && (
         <>
+          <PageGuide page="entry"
+            current={entryGuideStep({ hasSetup: !!grid?.config_version, locked, dirty, missing: missing.length })} />
           <div className={`${CARD} p-3 flex flex-wrap items-center gap-2`}>
             <button type="button" className={BTN} aria-label="Previous month" onClick={() => goMonth(addMonths(period, -1))}><ChevronLeft size={14} /></button>
             <input type="month" className={FIELD} value={period} onChange={(e) => e.target.value && goMonth(e.target.value)} aria-label="Month" />
             <button type="button" className={BTN} aria-label="Next month" onClick={() => goMonth(addMonths(period, 1))}><ChevronRight size={14} /></button>
-            {grid && (locked
-              ? <Chip tone="green">Published · revision {grid.period_status.revision} · {dateTime(grid.period_status.published_at)}</Chip>
-              : <Chip tone="indigo">Open</Chip>)}
+            <InfoTip id="entry.month" label="Month" />
+            {grid && (
+              <span className="inline-flex items-center gap-1">
+                {locked
+                  ? <Chip tone="green">Published · revision {grid.period_status.revision} · {dateTime(grid.period_status.published_at)}</Chip>
+                  : <Chip tone="indigo">Open</Chip>}
+                <InfoTip id="entry.status" label="Open or Published" />
+              </span>
+            )}
             {grid?.config_version && <Chip>Setup v{grid.config_version}</Chip>}
-            <div className="ml-auto flex flex-wrap gap-2">
-              {leader && !locked && grid?.config_version && <button type="button" className={BTN} disabled={busy} onClick={sync}><Zap size={13} /> Refresh from modules</button>}
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              {leader && !locked && grid?.config_version && (
+                <span className="inline-flex items-center gap-1">
+                  <button type="button" className={BTN} disabled={busy} onClick={sync}><Zap size={13} /> Refresh from modules</button>
+                  <InfoTip id="entry.refresh" label="Refresh from modules" />
+                </span>
+              )}
               {access.can_enter && !locked && grid?.config_version && (
                 <>
                   <button type="button" className={BTN} disabled={busy} onClick={template}><Download size={13} /> Excel template</button>

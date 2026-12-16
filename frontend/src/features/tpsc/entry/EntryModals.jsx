@@ -2,8 +2,9 @@ import React, { useState } from 'react';
 import { Upload, Rocket, Unlock } from 'lucide-react';
 import Modal from '../../../components/common/Modal';
 import { importTpscEntries } from '../../../services/tpscApi';
-import { BTN, BTN_PRIMARY, FIELD, LABEL, errList, errText, fmt, monthName } from '../tpscKit';
+import { BTN, BTN_PRIMARY, FIELD, errList, errText, fmt, monthName } from '../tpscKit';
 import { Notice } from '../TpscBits';
+import { Field } from '../TpscHelp.jsx';
 
 /* Import (preview, then commit), Publish and Reopen dialogs for the Data Entry page. */
 
@@ -37,8 +38,10 @@ export const ImportModal = ({ companyId, labels = {}, onClose, onDone }) => {
           Use the downloaded template (one row per value). You will see what changes before anything is saved;
           if any row has a problem, nothing is imported.
         </p>
-        <input type="file" accept=".xlsx" className="text-[12.5px]"
-          onChange={(e) => { setFile(e.target.files?.[0] || null); setPreview(null); setErrors([]); }} />
+        <Field label="Excel file (.xlsx)" tip="entry.file">
+          <input type="file" accept=".xlsx" className="block text-[12.5px]"
+            onChange={(e) => { setFile(e.target.files?.[0] || null); setPreview(null); setErrors([]); }} />
+        </Field>
         {errors.length > 0 && (
           <Notice tone="error">
             <b>Nothing was imported</b>
@@ -102,8 +105,10 @@ export const PublishModal = ({ period, missing, onClose, onConfirm, busy }) => {
               Publish anyway
             </label>
             {ack && (
-              <input className={`${FIELD} mt-2 w-full`} placeholder="Why publish incomplete? (recorded)" maxLength={500}
-                value={reason} onChange={(e) => setReason(e.target.value)} />
+              <Field label="Reason (recorded)" tip="entry.publishReason" className="mt-2">
+                <input className={`${FIELD} w-full`} placeholder="Why publish incomplete?" maxLength={500}
+                  value={reason} onChange={(e) => setReason(e.target.value)} />
+              </Field>
             )}
           </Notice>
         )}
@@ -125,11 +130,10 @@ export const ReopenModal = ({ period, onClose, onConfirm, busy }) => {
     <Modal isOpen onClose={onClose} title={`Reopen ${monthName(period)}`}>
       <div className="space-y-4">
         <p className="text-[12.5px]">The month becomes editable again and the scorecard shows it as provisional until it is published again. The published revision is kept.</p>
-        <label className="space-y-1 block">
-          <span className={LABEL}>Reason (recorded)</span>
+        <Field label="Reason (recorded)" tip="entry.reopenReason">
           <input className={`${FIELD} w-full`} maxLength={500} value={reason} placeholder="e.g. IT DRM score corrected"
             onChange={(e) => setReason(e.target.value)} />
-        </label>
+        </Field>
         <div className="flex justify-end gap-2">
           <button type="button" className={BTN} onClick={onClose}>Cancel</button>
           <button type="button" className={BTN_PRIMARY} disabled={busy || reason.trim().length < 5} onClick={() => onConfirm(reason.trim())}>
