@@ -211,12 +211,15 @@ async def read_users_me(current_user: dict = Depends(get_current_active_user)):
             _internal = bool(company and company.get("is_internal", False))
             current_user["hrms_enabled"] = _on and _internal
             current_user["client_hiring_enabled"] = _on and not _internal
+            # TPSC is opt-in: absent flag means OFF.
+            current_user["tpsc_enabled"] = bool(company.get("tpsc_enabled", False)) if company else False
         except Exception:
             current_user["orm_enabled"] = True
             current_user["tpms_enabled"] = False
             current_user["delegation_enabled"] = False
             current_user["hrms_enabled"] = False
             current_user["client_hiring_enabled"] = False
+            current_user["tpsc_enabled"] = False
     return current_user
 
 # ─── Helper to find user in any collection ───

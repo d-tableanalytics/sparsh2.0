@@ -47,6 +47,8 @@ import {
   ListTree,
   // Inter-Department Feedback.
   ShieldCheck, MessagesSquare,
+  // TPSC — Team Productivity Score Card.
+  Trophy,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { canAccessTaskManagement } from '../../utils/taskAccess';
@@ -94,6 +96,8 @@ import { canManage as canManageLeadershipCycle } from '../../features/tpms/leade
 import { canOpenNotificationTemplates } from '../../utils/notifyTemplateAccess';
 import { getMyFormAssignments } from '../../services/tpmsFormsApi';
 import { getIdfAccess } from '../../services/idfApi';
+import { getTpscAccess } from '../../services/tpscApi';
+import { canSeeTpscModule, isStaffAdmin as isStaffAdminUser } from '../../features/tpsc/tpscKit';
 
 import logo1 from '../../assets/Sparsh Magic  Logo PNG1.png';
 import logo2 from '../../assets/Sparsh Magic  Logo PNG2.png';
@@ -178,6 +182,30 @@ const Sidebar = ({ isMobileOpen, setIsMobileOpen, onWidthChange }) => {
       { name: 'Setup', path: '/idf/setup', icon: SlidersHorizontal },
     ] : []),
   ];
+  // TPSC: the server says what this user may do (setup / entry / scorecard); nothing until it answers.
+  const [tpscAccess, setTpscAccess] = useState(null);
+  const tpscVisible = canSeeTpscModule(user);
+  useEffect(() => {
+    if (!user?._id || !tpscVisible) { setTpscAccess(null); return undefined; }
+    let alive = true;
+    getTpscAccess()
+      .then(({ data }) => { if (alive) setTpscAccess(data || null); })
+      .catch(() => { if (alive) setTpscAccess(null); });
+    return () => { alive = false; };
+  }, [user?._id, tpscVisible]);
+  // Sparsh Super Admin / Admin hold every TPSC capability for every company (the server says
+  // the same), so their menu never waits on — or disappears with — the access call. Client
+  // users get exactly what the server grants.
+  const tpscStaff = isStaffAdminUser(user);
+  const tpscSeesScorecard = tpscStaff || (!!tpscAccess && (tpscAccess.is_md
+    || tpscAccess.visible_verticals === 'all' || (tpscAccess.visible_verticals || []).length > 0));
+  const tpscSubmodules = [
+    ...(tpscSeesScorecard ? [{ name: 'Scorecard', path: '/tpsc', icon: BarChart3, end: true }] : []),
+    // Data Entry: staff, the MD, assigned entry users, and HODs allowed to view their verticals.
+    ...(tpscStaff || tpscAccess?.can_view ? [{ name: 'Data Entry', path: '/tpsc/entry', icon: ClipboardList }] : []),
+    ...(tpscStaff || tpscAccess?.can_configure ? [{ name: 'Setup', path: '/tpsc/setup', icon: SlidersHorizontal }] : []),
+  ];
+
   // Client-side users share the SMOPS submodules (Dashboard, HOD Activity, Employee Task,
   // Review Report, My Profile).
   //
@@ -511,6 +539,12 @@ const Sidebar = ({ isMobileOpen, setIsMobileOpen, onWidthChange }) => {
       name: 'Inter-Department Feedback', path: '/idf', icon: MessagesSquare,
       roles: [], visibleFn: () => idfSubmodules.length > 0,
       submodules: idfSubmodules,
+    },
+    {
+      // TPSC — Team Productivity Score Card. Shown when the server grants at least one page.
+      name: 'Team Productivity Score Card', path: '/tpsc', icon: Trophy,
+      roles: [], visibleFn: () => tpscSubmodules.length > 0,
+      submodules: tpscSubmodules,
     },
     { name: 'Team', path: '/team', icon: Users, roles: ['clientadmin'] },
     { name: 'Calendar', path: '/calendar', icon: Calendar, roles: ['superadmin', 'admin', 'clientadmin', 'clientuser', 'coach', 'staff'], permissionKey: 'calendar' },

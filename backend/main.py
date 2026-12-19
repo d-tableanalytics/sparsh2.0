@@ -4,7 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 
 from app.db.mongodb import connect_to_mongo, close_mongo_connection
-from app.routes import auth, user, company, batch, quarter, session_template, calendar_events, settings, gpt, dashboard, notification, media, media_ai, media_chunk, tasks, holiday, group, task_meta, reports, orm, orm_sheet, orm_requests, forms, tpms, leadership, irm, meta_templates, notify_templates, hrms, hrms_public, local_files, idf
+from app.routes import auth, user, company, batch, quarter, session_template, calendar_events, settings, gpt, dashboard, notification, media, media_ai, media_chunk, tasks, holiday, group, task_meta, reports, orm, orm_sheet, orm_requests, forms, tpms, leadership, irm, meta_templates, notify_templates, hrms, hrms_public, local_files, idf, tpsc
 from app.assistant.router import router as assistant_router
 
 from app.services.reminder_scheduler import start_reminder_scheduler
@@ -86,6 +86,9 @@ app.include_router(leadership.router, prefix="/api")
 # X-Hub-Signature-256 on each request instead.
 app.include_router(leadership.public_router, prefix="/api")
 app.include_router(irm.router, prefix="/api")
+# TPSC — Team Productivity Score Card. Additive: owns its own tpsc_* collections and only
+# reads other modules (TPMS forms, Leadership) through its source adapters.
+app.include_router(tpsc.router, prefix="/api")
 # The WhatsApp template library, module-neutral. Also mounted inside the TPMS router, so
 # /api/tpms/meta-templates and /api/meta-templates are the same handlers over the same
 # collection — TPMS and Task Management share one WhatsApp Business Account.

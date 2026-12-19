@@ -145,6 +145,9 @@ class UserResponse(UserBase):
     # be told about their own track separately or the module is invisible to them however
     # the company toggle is set. Third time this class has dropped a flag; see below.
     client_hiring_enabled: Optional[bool] = False
+    # Company-level TPSC (Team Productivity Score Card) access, opt-in. Declared for the
+    # reason spelled out below: an undeclared flag is stripped from /users/me.
+    tpsc_enabled: Optional[bool] = False
 
     # The client-side governance ladder (MD > HR > HOD > IMPLEMENTOR) that
     # auth_controller.client_rank already uses server-side. Declared here so it survives
