@@ -357,6 +357,29 @@ DEFAULT_TEMPLATES = {
 from app.services.idf_templates import IDF_DEFAULT_TEMPLATES  # noqa: E402
 DEFAULT_TEMPLATES.update(IDF_DEFAULT_TEMPLATES)
 
+# HRMS ▸ internal alert emails (editable under Notification Templates ▸ HRMS Alerts). Used for the
+# editor and as fetch_template's fallback; the send path itself keeps the code's own text when no
+# template is saved — see hrms_notify_service._alert_email.
+from app.services.hrms_alert_templates import HRMS_ALERT_DEFAULT_TEMPLATES  # noqa: E402
+DEFAULT_TEMPLATES.update(HRMS_ALERT_DEFAULT_TEMPLATES)
+
+# Calendar ▸ schedule conflict. These used to be written into send_conflict_notification_email and
+# could not be edited or switched off; they are now Notification Templates ▸ Calendar Events
+# triggers. The built-in wording is exactly what the code sent before. Nothing is seeded into the
+# database — an admin's own template, when saved, takes over from these.
+CONFLICT_SUBJECT = "⚠️ Action Required: Reschedule time mail due to conflict"
+DEFAULT_TEMPLATES.update({
+    "schedule_conflict_email": {
+        "subject": CONFLICT_SUBJECT,
+        "body": CONFLICT_HTML_TEMPLATE,
+    },
+    "schedule_conflict_company_copy_email": {
+        # {{full_name}} is the person's full_name exactly as the old f-string printed it.
+        "subject": "[COPY] Conflict Alert: {{full_name}}",
+        "body": CONFLICT_HTML_TEMPLATE,
+    },
+})
+
 async def fetch_template(slug: str, company_id: str = None):
     """Resolve the notification template that should be used for `slug`.
 
@@ -506,11 +529,23 @@ async def send_email_notification(to_email: str, subject: str, message: str, use
         msg['Subject'] = subject
         msg.attach(MIMEText(message, 'html'))
 
-        from app.services import smtp_delivery
+        from app.services import smtp_delivery, delivery_guard
         sent, error = await smtp_delivery.send_message(msg, [to_email] + cc_list)
         if sent:
-            await log_notification(user_id, to_email, "email", slug, message, "sent", meta=meta)
+            # A redirected send (MAIL_DELIVERY_MODE=redirect, development only) did not reach
+            # this recipient, so it is logged as such rather than as "sent".
+            if delivery_guard.is_redirected(error):
+                await log_notification(user_id, to_email, "email", slug, message, "redirected", error, meta=meta)
+            else:
+                await log_notification(user_id, to_email, "email", slug, message, "sent", meta=meta)
             return True
+
+        if delivery_guard.is_suppressed(error):
+            # MAIL_DELIVERY_MODE=log_only (development only): nothing was attempted. Written to
+            # the server log only — a development machine may share the real database, and a
+            # row here would show up in the production Logs Report.
+            logger.warning("Email suppressed [%s] to %s: %s", slug, to_email, subject)
+            return False
 
         logger.error(f"Failed to send email: {error}")
         await log_notification(user_id, to_email, "email", slug, message, "failed", error, meta=meta)
@@ -559,6 +594,12 @@ async def send_whatsapp_notification(phone: str, message: str, user_id: str = No
     to = _normalize_wa_phone(phone)
     if not to:
         logger.warning(f"WhatsApp skip: invalid phone '{phone}'")
+        return False
+
+    from app.services import delivery_guard
+    if delivery_guard.whatsapp_blocked():
+        # WHATSAPP_DELIVERY_MODE=log_only (development only) — server log only, no DB row.
+        logger.warning("WhatsApp suppressed [%s] to %s", slug, to)
         return False
 
     try:
@@ -621,6 +662,12 @@ async def send_whatsapp_template(phone: str, template_name: str, language: str, 
                 "parameters": [{"type": "text", "text": str(p)} for p in params],
             }]
     log_text = f"[template:{template_name}] " + " | ".join(str(p) for p in params)
+
+    from app.services import delivery_guard
+    if delivery_guard.whatsapp_blocked():
+        # WHATSAPP_DELIVERY_MODE=log_only (development only) — server log only, no DB row.
+        logger.warning("WhatsApp template suppressed [%s] %s to %s", slug, template_name, to)
+        return False
 
     try:
         payload = {
@@ -1088,10 +1135,34 @@ async def send_reminder_email(user_obj: dict, event: dict, reminder: dict = None
             return {}
     return await send_notification_from_template(user_obj, slug, context, "email", scope)
 
+async def _conflict_mail(slug: str, company_id, context: Dict[str, Any]):
+    """(subject, body) for one of the two conflict emails, or None when it is switched off.
+
+    Resolved like every Notification Templates email (fetch_template): the company's own
+    template, else the default one, else the built-in wording in DEFAULT_TEMPLATES — so with no
+    template saved the email is exactly what it always was. A switched-off template returns None
+    from fetch_template and nothing is sent. A lookup failure falls back to the built-in email
+    rather than silently dropping a conflict warning.
+    """
+    try:
+        tpl = await fetch_template(f"{slug}_email", str(company_id) if company_id else None)
+    except Exception as e:
+        logger.error(f"Conflict template lookup failed for {slug} ({e}) — sending the built-in email")
+        tpl = DEFAULT_TEMPLATES.get(f"{slug}_email")
+    if not tpl:
+        logger.info(f"Conflict email '{slug}' is switched off — not sent")
+        return None
+    return render_template(tpl.get("subject") or "", context), render_template(tpl.get("body") or "", context)
+
+
 async def send_conflict_notification_email(user_obj: dict, event_data: dict, existing_event: dict, send_company_copy: bool = True):
-    # Subject: Reschedule time mail due to conflict
-    subject = "⚠️ Action Required: Reschedule time mail due to conflict"
-    
+    """Warn a person that a session they are on now overlaps another, and copy their company once.
+
+    Subject and body come from Notification Templates ▸ Calendar Events ▸ "Schedule Conflict" and
+    "Schedule Conflict — Company Copy" (see _conflict_mail). Recipients, slugs and the one-copy-
+    per-company rule are unchanged.
+    """
+
     # 1. Standardize Timestamps for Template
     try:
         e_dt = datetime.fromisoformat(event_data["start"].replace("Z", "+00:00"))
@@ -1110,24 +1181,31 @@ async def send_conflict_notification_email(user_obj: dict, event_data: dict, exi
         "event_title": event_data.get("title"),
         "event_time": event_time_str,
         "existing_event": existing_event.get("title"),
-        "existing_time": existing_time_str
+        "existing_time": existing_time_str,
+        # For the company copy's subject — printed exactly as the old f-string did.
+        "full_name": f"{user_obj.get('full_name')}",
     }
-    
-    rendered_body = render_template(CONFLICT_HTML_TEMPLATE, context)
+
     user_id = user_obj.get("_id") or user_obj.get("id")
-    
+    company_id = user_obj.get("company_id")
+
     # Send to User
-    results = {"user": await send_email_notification(user_obj.get("email"), subject, rendered_body, user_id, "schedule_conflict")}
-    
+    results = {}
+    mail = await _conflict_mail("schedule_conflict", company_id, context)
+    if mail:
+        results["user"] = await send_email_notification(user_obj.get("email"), mail[0], mail[1], user_id, "schedule_conflict")
+
     # 2. Fetch Company Email and Send Copy.
     # The caller passes send_company_copy=False once this save has already copied the company,
     # so a multi-user conflict produces one company copy instead of one per affected user.
-    company_id = user_obj.get("company_id")
     if company_id and send_company_copy:
         try:
             company = await get_collection("companies").find_one({"_id": ObjectId(company_id)})
             if company and company.get("email"):
-                results["company"] = await send_email_notification(company["email"], f"[COPY] Conflict Alert: {user_obj.get('full_name')}", rendered_body, user_id, "schedule_conflict_company_copy")
+                copy_mail = await _conflict_mail("schedule_conflict_company_copy", company_id, context)
+                if copy_mail:
+                    results["company"] = await send_email_notification(
+                        company["email"], copy_mail[0], copy_mail[1], user_id, "schedule_conflict_company_copy")
         except Exception as e:
             logger.error(f"Failed to send conflict copy to company: {e}")
 

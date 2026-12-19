@@ -44,6 +44,8 @@ async def connect_to_mongo():
         await _ensure_hrms_collections(db_connection.db)
         # Provision the IRM collections (weightage config + score snapshots).
         await _ensure_irm_collections(db_connection.db)
+        # Provision the TPSC collections (configs, values, periods, snapshots, audit).
+        await _ensure_tpsc_collections(db_connection.db)
         # Enforce username uniqueness on the two user collections.
         await _ensure_username_indexes(db_connection.db)
 
@@ -270,6 +272,28 @@ async def _ensure_irm_collections(db):
                 print(f"[WARN] IRM index {options.get('name')} on {coll_name}: {ie}")
     except Exception as e:
         print(f"[WARN] Could not provision IRM collections: {e}")
+
+
+async def _ensure_tpsc_collections(db):
+    """Idempotently create the TPSC collections and their indexes. No seeding: a company
+    has no TPSC configuration until an admin or its MD creates one. Failures here must
+    never block startup."""
+    try:
+        from app.models.tpsc import TPSC_INDEXES
+        existing = set(await db.list_collection_names())
+        for coll_name, keys, options in TPSC_INDEXES:
+            if coll_name not in existing:
+                try:
+                    await db.create_collection(coll_name)
+                    existing.add(coll_name)
+                except Exception:
+                    pass  # created concurrently or already present
+            try:
+                await db[coll_name].create_index(keys, **options)
+            except Exception as ie:
+                print(f"[WARN] TPSC index {options.get('name')} on {coll_name}: {ie}")
+    except Exception as e:
+        print(f"[WARN] Could not provision TPSC collections: {e}")
 
 
 def get_db():

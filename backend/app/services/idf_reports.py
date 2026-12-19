@@ -457,10 +457,15 @@ async def email_md_package(cycle: dict) -> int:
         except Exception as exc:
             ok, err = False, str(exc)
         sent += 1 if ok else 0
+        from app.services import delivery_guard
+        if delivery_guard.is_suppressed(err):
+            # MAIL_DELIVERY_MODE=log_only (development only) — server log only, no DB row.
+            continue
+        status = ("redirected" if delivery_guard.is_redirected(err) else "sent") if ok else "failed"
         try:
             await log_notification(str(md["_id"]), md["email"], "email", "idf_md_report",
                                    "Confidential Inter-Departmental Feedback report package (contents not logged)",
-                                   "sent" if ok else "failed", None if ok else err)
+                                   status, err if (not ok or status == "redirected") else None)
         except Exception:
             pass
     await get_collection("idf_cycles").update_one(

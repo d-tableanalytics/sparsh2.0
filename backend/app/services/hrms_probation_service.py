@@ -805,7 +805,10 @@ async def confirm_probation(actor: dict, company_id: str, prb_no: str,
             f"{prb_no} is confirmed."
             + (" The requisition is closed." if requisition_closed else "")
             + " The personnel file can now be closed.",
-            kind="success", link=link, email=True)
+            kind="success", link=link, email=True,
+            template="hrms_probation_confirmed",
+            context={"employee_name": who, "prb_no": prb_no,
+                     "requisition_note": " The requisition is closed." if requisition_closed else ""})
         if await _is_managerial(company_id, current.get("request_no")):
             await notify_hrms_role(
                 company_id, ["MD"], f"Probation confirmed: {who}",
@@ -822,7 +825,9 @@ async def confirm_probation(actor: dict, company_id: str, prb_no: str,
         await notify_hrms_role(
             company_id, ["HR"], f"Probation not confirmed: {who}",
             f"{prb_no} was ended. Reason: {remarks}. HR owns the exit steps.",
-            kind="warning", link=link, email=True)
+            kind="warning", link=link, email=True,
+            template="hrms_probation_not_confirmed",
+            context={"employee_name": who, "prb_no": prb_no, "remarks": remarks})
         # A termination STANDS just as a confirmation does, and Annexure B informs
         # Management of managerial+ probation decisions -- ending a managerial hire is
         # not less their business than confirming one.

@@ -624,7 +624,10 @@ async def send_appointment(actor: dict, company_id: str, appointment_no: str,
                 f"Onboarding NOT opened: {current.get('candidate_name')}",
                 (f"The appointment letter {appointment_no} was sent, but onboarding could not "
                  f"be opened automatically ({e.detail}). Start it from the onboarding board."),
-                kind="error", link="/hrms/onboarding", email=True)
+                kind="error", link="/hrms/onboarding", email=True,
+                template="hrms_onboarding_not_opened",
+                context={"candidate_name": current.get("candidate_name"), "appointment_no": appointment_no,
+                         "reason": e.detail, "reason_part": f" ({e.detail})"})
     except Exception as e:                          # pragma: no cover - defensive
         print(f"[WARN] auto onboarding after {appointment_no} failed: {e}")
         await notify_hrms_role(
@@ -632,7 +635,10 @@ async def send_appointment(actor: dict, company_id: str, appointment_no: str,
             f"Onboarding NOT opened: {current.get('candidate_name')}",
             (f"The appointment letter {appointment_no} was sent, but onboarding could not be "
              f"opened automatically. Start it from the onboarding board."),
-            kind="error", link="/hrms/onboarding", email=True)
+            kind="error", link="/hrms/onboarding", email=True,
+            template="hrms_onboarding_not_opened",
+            context={"candidate_name": current.get("candidate_name"), "appointment_no": appointment_no,
+                     "reason": "", "reason_part": ""})
 
     await audit(actor, AUDIT_APPOINTMENT_SENT, ENTITY_APPOINTMENT, appointment_no,
                 f"sent to {current.get('candidate_name')}", company_id)
@@ -924,7 +930,10 @@ async def acknowledge_appointment(code: str, payload: dict) -> dict:
         f"Appointment letter acknowledged: {doc.get('candidate_name')}",
         f"{doc['appointment_no']} was acknowledged. They are due to join "
         f"{doc.get('joining_date')}.",
-        kind="success", link="/hrms/appointments", email=True)
+        kind="success", link="/hrms/appointments", email=True,
+        template="hrms_appointment_acknowledged",
+        context={"candidate_name": doc.get("candidate_name"), "appointment_no": doc["appointment_no"],
+                 "joining_date": doc.get("joining_date")})
     if doc.get("generated_by"):
         await notify_user(
             doc["generated_by"],

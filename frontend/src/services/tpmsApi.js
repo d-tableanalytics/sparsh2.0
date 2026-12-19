@@ -32,6 +32,8 @@ export const updateReminderRule = (id, payload) => api.patch(`/tpms/reminder-rul
 export const getMailTemplates = (activity) =>
   api.get('/tpms/mail-templates', { params: { activity: activity || undefined } });
 export const upsertMailTemplate = (payload) => api.post('/tpms/mail-templates', payload);
+// Every TPMS email — trigger, recipients, placeholders and its built-in wording.
+export const getMailCatalogue = () => api.get('/tpms/mail-catalogue');
 export const getWhatsappTemplates = (activity) =>
   api.get('/tpms/whatsapp-templates', { params: { activity: activity || undefined } });
 export const upsertWhatsappTemplate = (payload) => api.post('/tpms/whatsapp-templates', payload);

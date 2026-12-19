@@ -283,6 +283,35 @@ async def update_company_tpms_access(company_id: str, body: CompanyORMAccessUpda
     return {"message": f"TPMS access {'enabled' if body.enabled else 'disabled'}", "tpms_enabled": body.enabled}
 
 
+@router.patch("/{company_id}/tpsc-access")
+async def update_company_tpsc_access(company_id: str, body: CompanyORMAccessUpdate, current_user: dict = Depends(get_current_user)):
+    """Switch the TPSC (Team Productivity Score Card) module on or off for one company.
+
+    Admin / Super Admin only, like TPMS. TPSC is off until switched on.
+    """
+    from app.utils.tpsc_access import TOGGLE_ROLES as TPSC_TOGGLE_ROLES
+    from app.services.tpsc_audit import audit as tpsc_audit
+
+    if (current_user.get("role") or "").lower() not in TPSC_TOGGLE_ROLES:
+        raise HTTPException(status_code=403, detail="Only Admin / Super Admin can manage TPSC access")
+    try:
+        oid = ObjectId(company_id)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid company id")
+
+    result = await get_collection("companies").update_one(
+        {"_id": oid},
+        {"$set": {"tpsc_enabled": body.enabled, "updated_at": datetime.now(timezone.utc)}}
+    )
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Company not found")
+
+    await log_activity(current_user, "Toggle TPSC Access", "Company", f"{'Enabled' if body.enabled else 'Disabled'} TPSC for company {company_id}")
+    await tpsc_audit(company_id, current_user, "tpsc_access_toggled", "company",
+                     {"enabled": body.enabled})
+    return {"message": f"TPSC access {'enabled' if body.enabled else 'disabled'}", "tpsc_enabled": body.enabled}
+
+
 # ─── Toggle Task Management (Delegation) Module Access ───
 @router.patch("/{company_id}/delegation-access")
 async def update_company_delegation_access(company_id: str, body: CompanyDelegationAccessUpdate, current_user: dict = Depends(get_current_user)):

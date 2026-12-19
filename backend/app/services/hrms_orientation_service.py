@@ -378,7 +378,11 @@ async def run_escalation_sweep(company_id: str) -> dict:
             f'{name} ({row["employee_code"]}) joined on {joined_on} and still has '
             f'{len(open_mandatory)} mandatory orientation item(s) open: '
             f'{", ".join(i["topic"] for i in open_mandatory)}.',
-            kind="warning", link="/hrms/orientation", email=True)
+            kind="warning", link="/hrms/orientation", email=True,
+            template="hrms_orientation_overdue",
+            context={"employee_name": name, "employee_code": row["employee_code"], "joined_on": joined_on,
+                     "open_count": len(open_mandatory),
+                     "open_items": ", ".join(i["topic"] for i in open_mandatory)})
         await get_collection(COLL_ORIENTATION_ASSIGNMENTS).update_one(
             {"_id": row["_id"]}, {"$set": {ORIENTATION_ESCALATED_FIELD: True}})
         await audit(None, AUDIT_ORIENTATION_ESCALATED, ENTITY_ORIENTATION_ASSIGNMENT,

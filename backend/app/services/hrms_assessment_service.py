@@ -353,7 +353,10 @@ async def review_assessment(actor: dict, company_id: str, assessment_no: str,
                 f"Assessment {assessment_no} needs your decision",
                 f"{_actor_name(actor)} has reviewed {fresh.get('candidate_name')}. "
                 f"Yours is the remaining decision.",
-                link="/hrms/assessments", email=True)
+                link="/hrms/assessments", email=True,
+                template="hrms_assessment_decision_needed",
+                context={"assessment_no": assessment_no, "reviewed_by": _actor_name(actor),
+                         "candidate_name": fresh.get("candidate_name")})
         elif pending_slot == SLOT_HR:
             await notify_hrms_role(
                 company_id, ["HR"],

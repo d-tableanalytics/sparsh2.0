@@ -227,7 +227,9 @@ async def notify_due_reviews(actor: Optional[dict], company_id: str) -> dict:
     await notify_hrms_role(
         company_id, ["MD", "HR"],
         f'{due["total"]} recruitment policy review(s) due',
-        "\n".join(lines), kind="warning", link="/hrms/policies", email=True)
+        "\n".join(lines), kind="warning", link="/hrms/policies", email=True,
+        template="hrms_policy_reviews_due",
+        context={"count": due["total"], "policy_list": "\n".join(lines)})
     return {"notified": due["total"], **due}
 
 
@@ -605,7 +607,11 @@ async def notify_pending_acknowledgements(company_id: str) -> dict:
         await notify_user(
             str(profile["user_id"]),
             f"{len(titles)} polic{'y needs' if len(titles) == 1 else 'ies need'} your acknowledgement",
-            "\n".join(titles), kind="warning", link="/hrms/policy-library", email=True)
+            "\n".join(titles), kind="warning", link="/hrms/policy-library", email=True,
+            template="hrms_policy_ack_needed",
+            context={"count": len(titles),
+                     "policy_phrase": "policy needs" if len(titles) == 1 else "policies need",
+                     "policy_list": "\n".join(titles)})
         notified += 1
 
     if pending_by_employee:

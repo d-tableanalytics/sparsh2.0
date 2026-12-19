@@ -413,7 +413,12 @@ async def check_notification_contract():
     real_log = notification_service.log_notification
     real_delivery = smtp_delivery.delivery
     real_user, real_pw = settings.SMTP_USERNAME, settings.SMTP_PASSWORD
+    # The delivery guard (MAIL_DELIVERY_MODE) is forced to live for this block only: the sender
+    # is the FAKE server above, so nothing can leave, and a development .env set to log_only
+    # must not make this contract check fail.
+    real_mode = settings.MAIL_DELIVERY_MODE
     try:
+        settings.MAIL_DELIVERY_MODE = "live"
         notification_service.log_notification = fake_log
         smtp_delivery.delivery = svc
         settings.SMTP_USERNAME = settings.SMTP_USERNAME or "test@example.com"
@@ -446,6 +451,7 @@ async def check_notification_contract():
         notification_service.log_notification = real_log
         smtp_delivery.delivery = real_delivery
         settings.SMTP_USERNAME, settings.SMTP_PASSWORD = real_user, real_pw
+        settings.MAIL_DELIVERY_MODE = real_mode
 
 
 async def check_defaults():

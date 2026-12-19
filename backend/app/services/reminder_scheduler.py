@@ -504,17 +504,20 @@ async def check_and_trigger_reminders():
                 await col.update_one({"_id": event["_id"]}, {"$set": {"reminders": reminders}})
 
 
-async def _send_tpms_reminder_email(user_data, event) -> bool:
+async def _send_tpms_reminder_email(user_data, event):
     """Render a TPMS activity reminder through the module's own template layer.
 
     Side is decided by which collection the recipient came from: a learner is the company
-    side, internal staff are the staff side. Strictly respects the template's Active/Inactive
-    status — if there is no Active reminder template (with a body) for this activity/side,
-    NOTHING is sent (no _default_body fallback). Returns True only when an email was sent.
+    side, internal staff are the staff side.
+
+    Returns True when the email was sent, False when sending failed, and None when the
+    reminder email is SWITCHED OFF in the template screen — nothing to retry, so the caller
+    must not count it as a failure (that would keep the reminder retrying every tick).
+    With no template at all the built-in reminder is sent, as before.
     """
     from app.services.tpms_notify_service import (
-        EVENT_REMINDER, SIDE_COMPANY, SIDE_STAFF, SEND_FORM_LINKS,
-        build_map, fill, get_template, log_context, _default_body,
+        EVENT_REMINDER, SIDE_COMPANY, SIDE_STAFF, SEND_FORM_LINKS, TPL_OFF,
+        build_map, fill, resolve_mail_template, log_context, _default_body,
         _link_block, _strip_bare_form_urls, _strip_form_links,
         _ensure_links_delivered, _template_wires_own_button,
     )
@@ -522,7 +525,9 @@ async def _send_tpms_reminder_email(user_data, event) -> bool:
     from app.services.notification_service import send_email_notification
 
     side = SIDE_COMPANY if user_data.get("company_id") else SIDE_STAFF
-    tpl = await get_template(event.get("activity") or "", EVENT_REMINDER, side)
+    state, tpl = await resolve_mail_template(event.get("activity") or "", EVENT_REMINDER, side)
+    if state == TPL_OFF:
+        return None
     mapping = await build_map(event)
 
     # The reminder for a form-scored activity is the natural place to re-send the link, and
@@ -620,10 +625,16 @@ async def trigger_reminder_notification(event, reminder) -> bool:
                     # shows a "sent" reminder that was actually suppressed.
                     attempted += 1
                     did_send = await _send_tpms_reminder_email(user_data, event)
-                    if not did_send:
-                        delivered_all = False
-                    await _log_tpms_reminder(event, reminder, user_data,
-                                             "sent" if did_send else "failed", None)
+                    if did_send is None:
+                        # Switched off in the template screen — intentionally not sent, so it
+                        # is neither a failure nor something to retry.
+                        await _log_tpms_reminder(event, reminder, user_data, "skipped",
+                                                 "Reminder email is switched off in Email Templates")
+                    else:
+                        if not did_send:
+                            delivered_all = False
+                        await _log_tpms_reminder(event, reminder, user_data,
+                                                 "sent" if did_send else "failed", None)
                 else:
                     # Pass the specific reminder so the template can be chosen by its
                     # parent_type — a parent_type=="task" reminder always uses the Task

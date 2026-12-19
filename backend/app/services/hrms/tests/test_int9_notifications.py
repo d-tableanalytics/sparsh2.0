@@ -102,14 +102,17 @@ async def main() -> None:
     # ── Notification capture: patch the FACADE, which every service imports late ──
     sent: list = []
 
-    async def fake_user(user_id, title, message, kind="info", link=None, email=False):
+    # `template` / `context` name the HRMS Alerts email template (Notification Templates); the
+    # fakes accept them so the real call shape is exercised, and record the template name.
+    async def fake_user(user_id, title, message, kind="info", link=None, email=False,
+                        template=None, context=None):
         sent.append({"to": ("user", str(user_id)), "title": title, "message": message,
-                     "kind": kind, "email": email})
+                     "kind": kind, "email": email, "template": template})
 
     async def fake_role(company_id, roles, title, message, kind="info", link=None,
-                        email=False, exclude_user_ids=None):
+                        email=False, exclude_user_ids=None, template=None, context=None):
         sent.append({"to": ("role", ",".join(roles)), "title": title, "message": message,
-                     "kind": kind, "email": email,
+                     "kind": kind, "email": email, "template": template,
                      "excluded": [str(u) for u in (exclude_user_ids or [])]})
 
     import app.services.hrms_notify_service as NOTIFY

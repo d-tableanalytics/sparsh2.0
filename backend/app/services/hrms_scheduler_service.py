@@ -247,12 +247,16 @@ async def run_probation_reminders(company_id: str) -> dict:
                    f'{row.get("ends_on")}. Review {prb_no} is still Pending — the '
                    f'confirmation decision is due before that date.')
         link = "/hrms/probation"
+        alert = {"employee_name": name, "employee_code": row.get("employee_code"),
+                 "days_left": days_left, "ends_on": row.get("ends_on"), "prb_no": prb_no}
 
         if row.get("reviewer_id"):
             await notify_user(str(row["reviewer_id"]), title, message,
-                              kind="warning", link=link, email=True)
+                              kind="warning", link=link, email=True,
+                              template="hrms_probation_review_due", context=alert)
         await notify_hrms_role(company_id, ["HR"], title, message,
-                               kind="warning", link=link, email=True)
+                               kind="warning", link=link, email=True,
+                               template="hrms_probation_review_due", context=alert)
         # Management is INFORMED for managerial-and-above (Annexure B), not consulted --
         # so they are told, and told nothing extra.
         if row.get("request_no") in senior:
@@ -311,14 +315,18 @@ async def run_preboarding_reminders(company_id: str) -> dict:
     for owner, items in owned.items():
         await notify_user(
             owner, f"{len(items)} pre-boarding candidate(s) need contact",
-            _describe(items), kind="warning", link="/hrms/preboarding", email=True)
+            _describe(items), kind="warning", link="/hrms/preboarding", email=True,
+            template="hrms_preboarding_contact_due",
+            context={"count": len(items), "candidate_list": _describe(items)})
         notified += 1
 
     if unowned:
         await notify_hrms_role(
             company_id, ["HR"],
             f"{len(unowned)} pre-boarding candidate(s) have no recruiter assigned",
-            _describe(unowned), kind="warning", link="/hrms/preboarding", email=True)
+            _describe(unowned), kind="warning", link="/hrms/preboarding", email=True,
+            template="hrms_preboarding_unassigned",
+            context={"count": len(unowned), "candidate_list": _describe(unowned)})
         notified += 1
 
     return {"due": len(rows), "notified": notified}
@@ -365,7 +373,10 @@ async def run_retention_proposal(company_id: str) -> dict:
         f'Retention purge {batch.get("batch_no")} awaiting approval',
         f'{batch.get("total_records")} record(s) have passed their retention floor. '
         f'{batch.get("summary") or ""} Nothing is redacted until this batch is approved.',
-        kind="warning", link="/hrms/policies", email=True)
+        kind="warning", link="/hrms/policies", email=True,
+        template="hrms_retention_purge",
+        context={"batch_no": batch.get("batch_no"), "record_count": batch.get("total_records"),
+                 "summary": batch.get("summary") or ""})
     return {"eligible": batch.get("total_records"), "proposed": True,
             "batch_no": batch.get("batch_no")}
 

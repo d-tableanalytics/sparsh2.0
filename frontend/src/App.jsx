@@ -45,6 +45,10 @@ import IdfActions from './features/idf/IdfActions';
 import IdfIssues from './features/idf/IdfIssues';
 import IdfLinkForm from './features/idf/IdfLinkForm';
 import IdfFormLinks from './features/idf/IdfFormLinks';
+import TpscSetup from './features/tpsc/TpscSetup';
+import TpscEntry from './features/tpsc/TpscEntry';
+import TpscScorecard from './features/tpsc/TpscScorecard';
+import { canSeeTpscModule } from './features/tpsc/tpscKit';
 import MediaLibrary from './pages/MediaLibrary';
 import TaskDashboard from './pages/TaskDashboard';
 import MyTasks from './pages/MyTasks';
@@ -202,6 +206,14 @@ const OrmGuard = ({ children }) => {
   return children;
 };
 
+// TPSC: Sparsh staff always; a client user only while their company has TPSC switched on.
+// Each page still asks the server what the caller may do there (GET /tpsc/access).
+const RequireTpsc = ({ children }) => {
+  const { user } = useAuth();
+  if (user && !canSeeTpscModule(user)) return <Navigate to="/" replace />;
+  return children;
+};
+
 // HRMS › Departments / Designations are maintained by the Super Admin only (the API refuses
 // anyone else's changes); others pick departments in forms and add one via "+ Add Department".
 const SuperAdminOnly = ({ children }) => {
@@ -329,6 +341,10 @@ const AppRoutes = () => {
       <Route path="/idf/actions" element={<PrivateRoute><IdfActions /></PrivateRoute>} />
       <Route path="/idf/issues" element={<PrivateRoute><IdfIssues /></PrivateRoute>} />
       <Route path="/irm/setup" element={<PrivateRoute><IRMSetup /></PrivateRoute>} />
+      {/* TPSC — Team Productivity Score Card. */}
+      <Route path="/tpsc" element={<PrivateRoute><RequireTpsc><TpscScorecard /></RequireTpsc></PrivateRoute>} />
+      <Route path="/tpsc/setup" element={<PrivateRoute><RequireTpsc><TpscSetup /></RequireTpsc></PrivateRoute>} />
+      <Route path="/tpsc/entry" element={<PrivateRoute><RequireTpsc><TpscEntry /></RequireTpsc></PrivateRoute>} />
 
 
       <Route path="/media" element={<PrivateRoute><MediaLibrary /></PrivateRoute>} />

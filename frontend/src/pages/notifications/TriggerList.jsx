@@ -14,7 +14,7 @@ import { MODULE_ICON, groupTriggers } from './ntConfig';
 const LIVE = ['sending', 'builtin', 'inheritedUnknown'];
 const WARN = ['orange', 'red'];
 
-const TriggerRow = ({ trigger, channel, state, scheduleText, canEdit, canToggle, onEdit, onPreview, onToggle }) => {
+const TriggerRow = ({ trigger, channel, state, scheduleText, canEdit, canToggle, onEdit, onPreview, onToggle, focused }) => {
   const own = state.row;
   const effective = state.effective;
   const detail = channel === 'email'
@@ -25,7 +25,10 @@ const TriggerRow = ({ trigger, channel, state, scheduleText, canEdit, canToggle,
     : (state.key === 'builtin' || state.key === 'inheritedUnknown' || state.inherited ? 'Customise' : 'Set up');
 
   return (
-    <div className="flex flex-col sm:flex-row sm:items-center gap-3 px-5 py-3.5 border-t border-[var(--border)] hover:bg-[var(--table-hover)] transition-colors">
+    // `id` lets a search result scroll straight to this row; `focused` marks it briefly.
+    <div id={`nt-trigger-${trigger.slug}`}
+      className="flex flex-col sm:flex-row sm:items-center gap-3 px-5 py-3.5 border-t border-[var(--border)] hover:bg-[var(--table-hover)] transition-colors"
+      style={focused ? { background: 'var(--accent-indigo-bg)', boxShadow: 'inset 3px 0 0 var(--accent-indigo)' } : undefined}>
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
           <p className="text-[13.5px] font-extrabold">{trigger.label}</p>
@@ -58,12 +61,17 @@ const TriggerRow = ({ trigger, channel, state, scheduleText, canEdit, canToggle,
         {own && canToggle && (
           <Switch on={own.is_active !== false} onClick={() => onToggle(own, trigger, channel)} />
         )}
+        {/* Sending its built-in message with nothing saved: still switchable. Turning it off
+            saves the built-in wording as this trigger's template, switched off. */}
+        {!own && state.key === 'builtin' && canToggle && canEdit && (
+          <Switch on onClick={() => onToggle(null, trigger, channel)} />
+        )}
       </div>
     </div>
   );
 };
 
-const TriggerList = ({ module, channel, stateFor, scheduleText, canEdit, canToggle, onEdit, onPreview, onToggle }) => {
+const TriggerList = ({ module, channel, stateFor, scheduleText, canEdit, canToggle, onEdit, onPreview, onToggle, focusSlug }) => {
   const supported = module.triggers.filter((t) => (t.channels || ['email', 'whatsapp']).includes(channel));
   const hidden = module.triggers.length - supported.length;
   const live = supported.filter((t) => LIVE.includes(stateFor(module, t, channel).key)).length;
@@ -91,7 +99,7 @@ const TriggerList = ({ module, channel, stateFor, scheduleText, canEdit, canTogg
           {bucket.items.map((t) => (
             <TriggerRow key={t.slug} trigger={t} channel={channel} state={stateFor(module, t, channel)}
               scheduleText={scheduleText(t)} canEdit={canEdit} canToggle={canToggle}
-              onEdit={onEdit} onPreview={onPreview} onToggle={onToggle} />
+              onEdit={onEdit} onPreview={onPreview} onToggle={onToggle} focused={focusSlug === t.slug} />
           ))}
         </div>
       ))}

@@ -326,17 +326,25 @@ async def create_scorecard(actor: dict, company_id: str, payload: dict) -> dict:
     # The raiser is USUALLY the hiring manager -- but any employee may raise a requisition
     # (the module's documented design), and a raiser who cannot approve must not be the
     # only person asked to. When they cannot, every hiring manager is asked instead.
+    alert = {"scr_no": scr_no, "drafted_by": doc["created_by_name"],
+             "designation": req.get("designation_name") or request_no, "managerial_note": ""}
     if await _can_approve_scorecards(str(req.get("created_by") or "")):
         await notify_user(str(req["created_by"]), title, detail,
-                          kind="info", link=link, email=True)
+                          kind="info", link=link, email=True,
+                          template="hrms_scorecard_needs_approval", context=alert)
     else:
         await notify_hrms_role(company_id, ["HOD"], title, detail,
-                               kind="info", link=link, email=True)
+                               kind="info", link=link, email=True,
+                               template="hrms_scorecard_needs_approval", context=alert)
     if doc["managerial"]:
         await notify_hrms_role(company_id, ["MD"], title,
                                detail + " This is a managerial role, so Management must "
                                         "approve it as well as the hiring manager.",
-                               kind="info", link=link, email=True)
+                               kind="info", link=link, email=True,
+                               template="hrms_scorecard_needs_approval",
+                               context={**alert, "managerial_note": (
+                                   " This is a managerial role, so Management must "
+                                   "approve it as well as the hiring manager.")})
 
     out = _out(doc)
     out["approval_state"] = _approval_state(doc)
@@ -410,14 +418,20 @@ async def update_scorecard(actor: dict, company_id: str, scr_no: str,
                      if updates.get("approvals") == [] else " after being sent back.")
                   + " It is back in the approval queue.")
         raiser = str((req or {}).get("created_by") or "")
+        alert = {"scr_no": scr_no, "designation": name,
+                 "revision_note": (" and its earlier signatures were cleared."
+                                   if updates.get("approvals") == [] else " after being sent back.")}
         if await _can_approve_scorecards(raiser):
-            await notify_user(raiser, title, detail, kind="info", link=link, email=True)
+            await notify_user(raiser, title, detail, kind="info", link=link, email=True,
+                              template="hrms_scorecard_resubmitted", context=alert)
         else:
             await notify_hrms_role(company_id, ["HOD"], title, detail,
-                                   kind="info", link=link, email=True)
+                                   kind="info", link=link, email=True,
+                                   template="hrms_scorecard_resubmitted", context=alert)
         if bool(updates.get("managerial", current.get("managerial"))):
             await notify_hrms_role(company_id, ["MD"], title, detail,
-                                   kind="info", link=link, email=True)
+                                   kind="info", link=link, email=True,
+                                   template="hrms_scorecard_resubmitted", context=alert)
     return await get_scorecard(company_id, scr_no)
 
 
@@ -480,14 +494,17 @@ async def approve_scorecard(actor: dict, company_id: str, scr_no: str,
         title = f"Scorecard {scr_no} was sent back"
         detail = f"Reason: {remarks}"
         drafter = str(current.get("created_by") or "")
+        alert = {"scr_no": scr_no, "remarks": remarks}
         if drafter:
             await notify_user(drafter, title, detail,
-                              kind="warning", link="/hrms/scorecards", email=True)
+                              kind="warning", link="/hrms/scorecards", email=True,
+                              template="hrms_scorecard_sent_back", context=alert)
         # HR drafts most scorecards, so without the exclusion the drafter -- already told
         # by name above -- would be told again by their own role's fan-out.
         await notify_hrms_role(company_id, ["HR"], title, detail,
                                kind="warning", link="/hrms/scorecards", email=True,
-                               exclude_user_ids=[drafter] if drafter else None)
+                               exclude_user_ids=[drafter] if drafter else None,
+                               template="hrms_scorecard_sent_back", context=alert)
         return await get_scorecard(company_id, scr_no)
 
     approvals = [a for a in (current.get("approvals") or [])
@@ -551,7 +568,12 @@ async def approve_scorecard(actor: dict, company_id: str, scr_no: str,
              f"can go out now." if finalised else
              f"The bar for {name} is set. The requisition is approved automatically once "
              f"the budget gate is cleared."),
-            kind="success", link=link, email=True)
+            kind="success", link=link, email=True,
+            template="hrms_scorecard_approved",
+            context={"scr_no": scr_no, "designation": name,
+                     "next_step": (" and the requisition is approved — its job posting can go out now."
+                                   if finalised else
+                                   ". The requisition is approved automatically once the budget gate is cleared.")})
     elif state["outstanding_roles"] == prev_state["outstanding_roles"]:
         # The signature satisfied nothing new -- a re-sign. The chase already went out
         # when the state first moved; repeating it is how an alert becomes noise.
@@ -563,7 +585,9 @@ async def approve_scorecard(actor: dict, company_id: str, scr_no: str,
                 company_id, ["MD"], f"Scorecard {scr_no} still needs Management",
                 f"{name} is a managerial role; the hiring manager has signed and "
                 f"Management's approval is the one outstanding.",
-                kind="info", link=link, email=True)
+                kind="info", link=link, email=True,
+                template="hrms_scorecard_needs_management",
+                context={"scr_no": scr_no, "designation": name})
         if HrmsRole.MANAGER.value in outstanding:
             req = await get_collection(COLL_REQUISITIONS).find_one(
                 {"request_no": current.get("request_no"),
@@ -573,7 +597,9 @@ async def approve_scorecard(actor: dict, company_id: str, scr_no: str,
                     str(req["created_by"]),
                     f"Scorecard {scr_no} still needs the hiring manager",
                     f"Management has signed the scorecard for {name}; your approval is "
-                    f"the one outstanding.", kind="info", link=link, email=True)
+                    f"the one outstanding.", kind="info", link=link, email=True,
+                    template="hrms_scorecard_needs_manager",
+                    context={"scr_no": scr_no, "designation": name})
     return await get_scorecard(company_id, scr_no)
 
 

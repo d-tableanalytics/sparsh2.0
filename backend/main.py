@@ -4,7 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 
 from app.db.mongodb import connect_to_mongo, close_mongo_connection
-from app.routes import auth, user, company, batch, quarter, session_template, calendar_events, settings, gpt, dashboard, notification, media, media_ai, media_chunk, tasks, holiday, group, task_meta, reports, orm, orm_sheet, orm_requests, forms, tpms, leadership, irm, meta_templates, notify_templates, hrms, hrms_public, local_files, idf
+from app.routes import auth, user, company, batch, quarter, session_template, calendar_events, settings, gpt, dashboard, notification, media, media_ai, media_chunk, tasks, holiday, group, task_meta, reports, orm, orm_sheet, orm_requests, forms, tpms, leadership, irm, meta_templates, notify_templates, hrms, hrms_public, local_files, idf, tpsc
 from app.assistant.router import router as assistant_router
 
 from app.services.reminder_scheduler import start_reminder_scheduler
@@ -15,8 +15,14 @@ async def lifespan(app: FastAPI):
     # Startup logic
     try:
         await connect_to_mongo()
-        # Start the background scheduler
-        asyncio.create_task(start_reminder_scheduler())
+        # Anything that is NOT live (development guards) is announced loudly at startup.
+        # Production sets none of these, so it prints nothing.
+        from app.services import delivery_guard
+        for line in delivery_guard.startup_banner():
+            print(f"[DELIVERY GUARD] {line}")
+        # Start the background scheduler — unless RUN_SCHEDULERS=false (development machines).
+        if delivery_guard.schedulers_enabled():
+            asyncio.create_task(start_reminder_scheduler())
     except Exception as e:
         print(f"CRITICAL: Application started but background tasks failed: {e}")
     yield
@@ -80,6 +86,9 @@ app.include_router(leadership.router, prefix="/api")
 # X-Hub-Signature-256 on each request instead.
 app.include_router(leadership.public_router, prefix="/api")
 app.include_router(irm.router, prefix="/api")
+# TPSC — Team Productivity Score Card. Additive: owns its own tpsc_* collections and only
+# reads other modules (TPMS forms, Leadership) through its source adapters.
+app.include_router(tpsc.router, prefix="/api")
 # The WhatsApp template library, module-neutral. Also mounted inside the TPMS router, so
 # /api/tpms/meta-templates and /api/meta-templates are the same handlers over the same
 # collection — TPMS and Task Management share one WhatsApp Business Account.

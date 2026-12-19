@@ -42,6 +42,26 @@ EVENT_COMPLETED = "completed"
 # Fired after a review form is submitted — the HOD/MD summary and the per-employee scorecard.
 EVENT_FORM_SUMMARY = "form_summary"
 EVENT_FORM_SCORECARD = "form_scorecard"
+# Emails that used to be written in code and could not be edited or switched off. EMAIL ONLY:
+# none of them has ever sent WhatsApp, and none starts to now.
+EVENT_ESC_PENDING = "escalation_pending"
+EVENT_ESC_CRITICAL = "escalation_critical"
+EVENT_ESC_LAPSED = "escalation_lapsed"
+EVENT_LEARNER_DONE = "learner_done"
+EVENT_RESCHEDULE_REQUEST = "reschedule_request"
+EVENT_RESCHEDULE_APPROVED = "reschedule_approved"
+EVENT_RESCHEDULE_REJECTED = "reschedule_rejected"
+EVENT_FORM_LINK_RESEND = "form_link_resend"
+EMAIL_ONLY_EVENTS = frozenset({
+    EVENT_ESC_PENDING, EVENT_ESC_CRITICAL, EVENT_ESC_LAPSED, EVENT_LEARNER_DONE,
+    EVENT_RESCHEDULE_REQUEST, EVENT_RESCHEDULE_APPROVED, EVENT_RESCHEDULE_REJECTED,
+    EVENT_FORM_LINK_RESEND,
+})
+
+# Resolution outcomes of resolve_mail_template().
+TPL_DEFAULT = "default"   # no row for this activity or "*": the built-in email is sent
+TPL_ON = "on"             # a row exists and is active: its wording is used (empty body = built-in)
+TPL_OFF = "off"           # a row exists and is switched off: NO email is sent
 
 _PLACEHOLDER = re.compile(r"\{\{\s*(\w+)\s*\}\}")
 
@@ -329,6 +349,13 @@ async def build_map(event: dict, extra: Optional[dict] = None) -> Dict[str, str]
     }
     if extra:
         mapping.update({k: v for k, v in extra.items() if v is not None})
+    # The two optional rows of the built-in layout, ready-made, so the built-in wording can be
+    # offered as an editable template that renders identically. Computed from the FINAL mapping
+    # with exactly the conditions _default_body uses.
+    mapping.setdefault("Departments_Row",
+                       _row("Departments", mapping.get("Departments", "")) if mapping.get("Departments") else "")
+    mapping.setdefault("Comment_Row",
+                       _row("Note", mapping.get("Comment", "")) if mapping.get("Comment") else "")
     return mapping
 
 
@@ -356,6 +383,268 @@ async def get_template(activity: str, event_kind: str, side: str) -> Optional[di
         if doc:
             return doc
     return None
+
+
+async def resolve_mail_template(activity: str, event_kind: str, side: str, parent: str = ""):
+    """Which email this (activity, event, side) sends — honouring the On/Off switch.
+
+    Returns (state, doc):
+      (TPL_ON,  doc)   the activity's own row, else the "*" row, and it is active
+      (TPL_OFF, doc)   that row is switched off → the caller sends NO email
+      (TPL_DEFAULT, None)  no row at either level → the built-in email
+
+    The most specific row decides, whatever its state: an activity switched off stays off even
+    when the "*" row is on, and an activity switched on still sends when "*" is off. That is what
+    the Active switch on the screen promises. (get_template() above skips inactive rows and so
+    fell back to the built-in email, which is why switching a TPMS email off never stopped it.)
+
+    `parent` is an extra level between the row's own name and "*": the post-submission form
+    emails are keyed by the FORM's title ("Accountability Rating"), but the template screen
+    manages them per TPMS ACTIVITY ("Accountability & Ownership Rating"), so the activity the
+    form belongs to is checked next.
+    """
+    coll = get_collection(COLL_MAIL_TEMPLATES)
+    for name in dict.fromkeys(n for n in (activity, parent, "*") if n):
+        if not name:
+            continue
+        doc = await coll.find_one({"activity": name, "side": side, "event": event_kind})
+        if doc:
+            return (TPL_OFF, doc) if doc.get("active") is False else (TPL_ON, doc)
+    return TPL_DEFAULT, None
+
+
+async def is_mail_off(activity: str, event_kind: str, side: str) -> bool:
+    state, _ = await resolve_mail_template(activity, event_kind, side)
+    return state == TPL_OFF
+
+
+async def render_tpms_mail(activity: str, event_kind: str, side: str, mapping_factory,
+                           default_subject: str, default_html: str):
+    """Subject and body for one of the formerly-hardcoded emails, or None when it is switched off.
+
+    `default_subject` / `default_html` are the built-in email, already rendered by the exact code
+    that used to send it — so with no template (or an active row with an empty body) the email is
+    byte-for-byte what it always was. `mapping_factory` is an async callable producing the
+    placeholder values; it is only awaited when a custom template is actually used, so the
+    built-in path costs no extra lookups.
+
+    Mirrors the lifecycle emails: a row whose body is empty means "use the built-in email", and
+    its subject is only used together with a body.
+    """
+    state, doc = await resolve_mail_template(activity, event_kind, side)
+    if state == TPL_OFF:
+        return None
+    if state == TPL_ON and doc.get("body_html"):
+        mapping = await mapping_factory()
+        subject = fill(doc.get("subject"), mapping) if doc.get("subject") else default_subject
+        return subject, fill(doc.get("body_html"), mapping)
+    return default_subject, default_html
+
+
+# ─────────────────────────────────────────────────────────────
+# Catalogue — every TPMS email, for the template screen.
+#
+# Describes the sending code; never read on the send path. `default_subject` / `default_body`
+# are the built-in email written as a template, so "Create" / "Edit" opens pre-filled with the
+# exact wording that goes out today (scripts/validate_tpms_mail_templates.py proves each one
+# renders identically to the code that sends it).
+# ─────────────────────────────────────────────────────────────
+_LIFECYCLE_VARS = [
+    "Recipient_Name", "Title", "Activity", "Calendar_Type", "Company_Name", "Company_ID",
+    "Event_Date", "Event_Time", "Status", "Departments", "Comment", "Staff_Assigner",
+    "Company_Assigners", "Session_Type", "Schedule_ID", "Form_Link", "Form_Link_2", "Form_Links",
+    "Departments_Row", "Comment_Row",
+]
+_EVENT_VARS = [
+    "Title", "Activity", "Calendar_Type", "Company_Name", "Company_ID", "Event_Date",
+    "Event_Time", "Status", "Departments", "Comment", "Staff_Assigner", "Company_Assigners",
+    "Session_Type", "Schedule_ID",
+]
+_FORM_SUMMARY_VARS = ["Recipient_Name", "HOD_Name", "Company_Name", "Month", "Form_Type",
+                      "Submitted_On", "Total_Ratings", "Response_Table"]
+_FORM_SCORECARD_VARS = ["Recipient_Name", "Employee_Name", "Company_Name", "Month", "Form_Type",
+                        "Average_Rating", "Total_Questions", "Score_Table"]
+
+
+def _lifecycle_default_body(heading: str) -> str:
+    """_default_body() written as a template."""
+    return (
+        '<div style="font-family:Arial,sans-serif;color:#1e293b;font-size:14px">'
+        f'<h3 style="margin:0 0 10px">{heading}: {{{{Title}}}}</h3>'
+        '<table style="border-collapse:collapse;font-size:14px">'
+        + _row("Activity", "<b>{{Activity}}</b>")
+        + _row("Company", "{{Company_Name}}")
+        + _row("Scheduled", "{{Event_Date}} {{Event_Time}}")
+        + "{{Departments_Row}}{{Comment_Row}}"
+        + "</table></div>"
+    )
+
+
+def escalation_default_body(label: str, note: str) -> str:
+    """tpms_escalation_service._esc_body() written as a template."""
+    return (
+        f'<div style="font-family:Arial,sans-serif;color:#1e293b">'
+        f'<h3 style="color:#b91c1c">{label}: {{{{Title}}}}</h3>'
+        f"<p>{note}</p>"
+        f'<table style="border-collapse:collapse;font-size:14px">'
+        f'<tr><td style="padding:3px 10px;color:#64748b">Activity</td>'
+        f'<td style="padding:3px 10px"><b>{{{{Activity}}}}</b></td></tr>'
+        f'<tr><td style="padding:3px 10px;color:#64748b">Company</td>'
+        f'<td style="padding:3px 10px">{{{{Company_Name}}}}</td></tr>'
+        f'<tr><td style="padding:3px 10px;color:#64748b">Scheduled</td>'
+        f'<td style="padding:3px 10px">{{{{Event_Date}}}} {{{{Event_Time}}}}</td></tr>'
+        f"</table></div>"
+    )
+
+
+# The escalation wording, shared by the ladder (built-in email) and the catalogue (template).
+ESCALATION_TEXT = {
+    EVENT_ESC_PENDING: {
+        "subject": "[Pending Action] {{Title}} – {{Activity}} not updated",
+        "label": "Pending Action Escalation",
+        "note": ("This activity was scheduled on {{Event_Date}} and has not been marked complete. "
+                 "Please update its status today."),
+    },
+    EVENT_ESC_CRITICAL: {
+        "subject": "[CRITICAL] {{Title}} – {{Activity}} overdue",
+        "label": "Critical Escalation",
+        "note": ("This activity (scheduled {{Event_Date}}) is still not completed after 2 days. "
+                 "Immediate attention required before it lapses."),
+    },
+    EVENT_ESC_LAPSED: {
+        "subject": "[LAPSED] {{Title}} – {{Activity}}",
+        "label": "Activity Lapsed",
+        "note": ("This activity (scheduled {{Event_Date}}) was not completed within the allowed "
+                 "window and has been automatically marked LAPSED."),
+    },
+}
+
+_TPL_WRAP = '<div style="font-family:Arial,sans-serif;color:#1e293b;font-size:14px">'
+
+
+def _decision_default_body(verdict: str, color: str) -> str:
+    return (_TPL_WRAP + f'<h3 style="color:{color};margin:0 0 10px">Reschedule {verdict}</h3>'
+            f'<p>Your reschedule request for <b>{{{{Activity}}}}</b> ({{{{Company_Name}}}}) '
+            f'was <b>{verdict}</b>.{{{{Note_Line}}}}</p></div>')
+
+
+FORM_LINK_RESEND_SUBJECT = "[{{Form_Title}}] Your form link – {{Period}}"
+FORM_LINK_RESEND_BODY = (
+    '<div style="font-family:Arial,sans-serif;font-size:14px;color:#1e293b">'
+    '<p>Hello {{Recipient_Name}},</p>'
+    '<p>Here is your <b>{{Form_Title}}</b> form link for <b>{{Period}}</b>. It is personal to you '
+    'and can be submitted once.</p>'
+    '<p><a href="{{Form_Link}}" style="display:inline-block;background:#4f46e5;color:#fff;'
+    'padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:700">Open the form</a></p>'
+    '<p style="font-size:12px;color:#6b7280">{{Form_Link}}</p></div>'
+)
+
+_LIFECYCLE_HEADINGS = {
+    EVENT_SCHEDULE: "Scheduled", EVENT_REMINDER: "Reminder", EVENT_RESCHEDULE: "Rescheduled",
+    EVENT_CANCEL: "Cancelled", EVENT_COMPLETED: "Completed",
+}
+
+
+def _entry(event, label, group, description, sides, variables, subject, body,
+           whatsapp=True, recipients_note="", warn_off=""):
+    return {"event": event, "label": label, "group": group, "description": description,
+            "sides": list(sides), "variables": list(variables),
+            "default_subject": subject, "default_body": body,
+            "whatsapp": whatsapp, "recipients_note": recipients_note, "warn_off": warn_off}
+
+
+def mail_catalogue() -> List[dict]:
+    """Every TPMS email in display order. See the section comment above."""
+    both = (SIDE_STAFF, SIDE_COMPANY)
+    out = [
+        _entry(EVENT_SCHEDULE, "Activity Scheduled", "Activity lifecycle",
+               "An activity is put on a company's TPMS calendar.", both, _LIFECYCLE_VARS,
+               "[Scheduled] {{Title}} – {{Activity}}", _lifecycle_default_body("Scheduled"),
+               warn_off=("For a form-based activity (such as Accountability & Ownership Rating) "
+                         "this email carries each person's form link. If it is off, they will "
+                         "not receive their link and cannot fill the form.")),
+        _entry(EVENT_REMINDER, "Activity Reminder", "Activity lifecycle",
+               "An activity is coming due — on the days set in TPMS Reminder Rules.", both,
+               _LIFECYCLE_VARS, "[Reminder] {{Title}} – {{Activity}}",
+               _lifecycle_default_body("Reminder")),
+        _entry(EVENT_RESCHEDULE, "Activity Rescheduled", "Activity lifecycle",
+               "An activity's date is moved.", both, _LIFECYCLE_VARS,
+               "[Rescheduled] {{Title}} – {{Activity}}", _lifecycle_default_body("Rescheduled")),
+        _entry(EVENT_CANCEL, "Activity Cancelled", "Activity lifecycle",
+               "An activity is cancelled.", both, _LIFECYCLE_VARS,
+               "[Cancelled] {{Title}} – {{Activity}}", _lifecycle_default_body("Cancelled")),
+        _entry(EVENT_COMPLETED, "Activity Completed", "Activity lifecycle",
+               "An activity is confirmed complete.", both, _LIFECYCLE_VARS,
+               "[Completed] {{Title}} – {{Activity}}", _lifecycle_default_body("Completed")),
+    ]
+    for kind, label, when, recipients in (
+        (EVENT_ESC_PENDING, "Escalation – Pending (Day 1)",
+         "1 day after the scheduled date, when the activity is still not marked complete.",
+         "Goes to the owner, HOD and HR. SMOps are copied."),
+        (EVENT_ESC_CRITICAL, "Escalation – Critical (Day 2)",
+         "2 days after the scheduled date, when the activity is still not complete.",
+         "Goes to the MD (or the HOD and HR when no MD is set). SMOps and the owner are copied."),
+        (EVENT_ESC_LAPSED, "Escalation – Lapsed (Day 3)",
+         "3 days after the scheduled date. The activity is marked Lapsed.",
+         "Goes to the owner, HOD, HR and MD. SMOps are copied."),
+    ):
+        text = ESCALATION_TEXT[kind]
+        out.append(_entry(
+            kind, label, "Escalations", f"{when} {recipients}", (SIDE_STAFF,),
+            _EVENT_VARS + ["Days_Overdue"], text["subject"],
+            escalation_default_body(text["label"], text["note"]), whatsapp=False,
+            recipients_note="One email for everyone on the escalation list.",
+            warn_off=("Only the email stops. The activity is still escalated and, on day 3, "
+                      "still marked Lapsed.")))
+    out += [
+        _entry(EVENT_LEARNER_DONE, "Marked Done – Awaiting Confirmation", "Requests & follow-ups",
+               "A doer marks the activity done. Goes to the Sparsh team to confirm it.",
+               (SIDE_STAFF,), _EVENT_VARS + ["Doer_Name"],
+               "[Marked Done] {{Title}} – awaiting your confirmation",
+               _TPL_WRAP + '<h3 style="color:#15803d;margin:0 0 10px">Activity marked done by doer</h3>'
+               '<p><b>{{Doer_Name}}</b> marked <b>{{Activity}}</b> ({{Company_Name}}) as done. '
+               'Please confirm to finalize completion.</p></div>', whatsapp=False),
+        _entry(EVENT_RESCHEDULE_REQUEST, "Reschedule Requested", "Requests & follow-ups",
+               "A doer asks to move the activity. Goes to the Sparsh team to approve or reject.",
+               (SIDE_STAFF,), _EVENT_VARS + ["Requested_By", "New_Date"],
+               "[Reschedule Requested] {{Title}} – {{Activity}}",
+               _TPL_WRAP + '<h3 style="color:#b45309;margin:0 0 10px">Reschedule requested</h3>'
+               '<p><b>{{Requested_By}}</b> requested to reschedule <b>{{Activity}}</b> '
+               '({{Company_Name}}) to <b>{{New_Date}}</b>. Please review and approve or reject.</p></div>',
+               whatsapp=False),
+        _entry(EVENT_RESCHEDULE_APPROVED, "Reschedule Approved", "Requests & follow-ups",
+               "A reschedule request is approved. Goes to the doers.",
+               (SIDE_COMPANY,), _EVENT_VARS + ["Note", "Note_Line"],
+               "[Reschedule Approved] {{Title}} – {{Activity}}",
+               _decision_default_body("approved", "#15803d"), whatsapp=False),
+        _entry(EVENT_RESCHEDULE_REJECTED, "Reschedule Rejected", "Requests & follow-ups",
+               "A reschedule request is rejected. Goes to the doers.",
+               (SIDE_COMPANY,), _EVENT_VARS + ["Note", "Note_Line"],
+               "[Reschedule Rejected] {{Title}} – {{Activity}}",
+               _decision_default_body("rejected", "#b91c1c"), whatsapp=False),
+        _entry(EVENT_FORM_LINK_RESEND, "Form Link Resent", "Requests & follow-ups",
+               "An admin presses Resend on a form link. Goes to that person.",
+               (SIDE_COMPANY,),
+               ["Recipient_Name", "Form_Title", "Period", "Form_Link", "Activity", "Company_Name"],
+               FORM_LINK_RESEND_SUBJECT, FORM_LINK_RESEND_BODY, whatsapp=False,
+               warn_off="If it is off, the Resend button will not send the link."),
+        _entry(EVENT_FORM_SUMMARY, "Form Summary (HOD / MD)", "After a review form",
+               "A review form is submitted. The summary goes to the HOD / MD who submitted it.",
+               (SIDE_COMPANY,), _FORM_SUMMARY_VARS,
+               "[{{Form_Type}}] Submission received – {{Month}}",
+               '<div style="font-family:Arial,sans-serif;color:#1e293b;font-size:14px;max-width:600px;margin:auto">'
+               '<h3 style="color:#4f46e5;margin:0 0 10px">{{Form_Type}} submitted</h3>'
+               '<p>Your <b>{{Form_Type}}</b> submission for <b>{{Month}}</b> has been received. '
+               'Thank you.</p>{{Response_Table}}</div>'),
+        _entry(EVENT_FORM_SCORECARD, "Employee Scorecard", "After a review form",
+               "A rating form is submitted. Each rated employee gets their own scorecard.",
+               (SIDE_COMPANY,), _FORM_SCORECARD_VARS,
+               "[{{Form_Type}}] Your scorecard – {{Month}}",
+               '<div style="font-family:Arial,sans-serif;color:#1e293b;font-size:14px;max-width:600px;margin:auto">'
+               '<h3 style="color:#4f46e5;margin:0 0 10px">Your {{Form_Type}} scorecard – {{Month}}</h3>'
+               '<p>Hello {{Employee_Name}}, your ratings for <b>{{Month}}</b>:</p>{{Score_Table}}</div>'),
+    ]
+    return out
 
 
 def _row(label: str, value: str) -> str:
@@ -622,11 +911,27 @@ async def _dispatch(event: dict, event_kind: str, heading: str,
             known = {str(p.get("id") or "") for p in company}
             people[SIDE_COMPANY] = company + [r for rid, r in form_respondents.items() if rid not in known]
 
+    skipped = 0
     for side in (SIDE_STAFF, SIDE_COMPANY):
         recipients = people.get(side) or []
         if not recipients:
             continue
-        tpl = await get_template(activity, event_kind, side)
+        state, tpl = await resolve_mail_template(activity, event_kind, side)
+        if state == TPL_OFF:
+            # Switched off in the template screen: nobody on this side is mailed. The action
+            # that triggered it (schedule, cancel, …) has already happened and is unaffected.
+            skipped += len(recipients)
+            logger.info(f"TPMS {event_kind} mail ({side}) for '{activity}' is switched off — "
+                        f"{len(recipients)} recipient(s) not mailed")
+            if SEND_FORM_LINKS:
+                # A form link that rode on this mail was not delivered — say so in Form Mail
+                # Logs rather than leaving it "pending" or claiming it was sent.
+                for person in recipients:
+                    if form_links.get(str(person.get("id") or "")):
+                        await _record_form_link_delivery(
+                            event, person, "skipped",
+                            f"The '{event_kind}' email is switched off in Email Templates")
+            continue
         # Spec parity (defaultBody_): when no Active template with a body is configured for this
         # (activity, side), fall back to a branded default body + generic subject so the
         # notification still goes out — instead of silently sending nothing.
@@ -716,7 +1021,7 @@ async def _dispatch(event: dict, event_kind: str, heading: str,
         for key in whatsapp:
             whatsapp[key] += result.get(key) or 0
 
-    return {"sent": sent, "failed": failed, "whatsapp": whatsapp}
+    return {"sent": sent, "failed": failed, "skipped": skipped, "whatsapp": whatsapp}
 
 
 # ─────────────────────────────────────────────────────────────
@@ -797,6 +1102,17 @@ async def notify_learner_done(event: dict, doer_name: str) -> dict:
         f'({mapping["Company_Name"]}) as done. Please confirm to finalize completion.</p>'
         "</div>"
     )
+    if not (people.get(SIDE_STAFF) or []):
+        return {"sent": 0}
+
+    async def _mapping():
+        return mapping
+    rendered = await render_tpms_mail(event.get("activity") or "", EVENT_LEARNER_DONE, SIDE_STAFF,
+                                      _mapping, subject, html)
+    if rendered is None:
+        logger.info(f"TPMS learner-done mail for '{event.get('activity')}' is switched off")
+        return {"sent": 0, "skipped": len(people.get(SIDE_STAFF) or [])}
+    subject, html = rendered
     sent = 0
     for person in people.get(SIDE_STAFF) or []:
         try:
@@ -827,6 +1143,17 @@ async def notify_reschedule_request(event: dict, requester_name: str, new_date: 
         f'({mapping["Company_Name"]}) to <b>{new_date}</b>. Please review and approve or reject.</p>'
         "</div>"
     )
+    if not (people.get(SIDE_STAFF) or []):
+        return {"sent": 0}
+
+    async def _mapping():
+        return mapping
+    rendered = await render_tpms_mail(event.get("activity") or "", EVENT_RESCHEDULE_REQUEST, SIDE_STAFF,
+                                      _mapping, subject, html)
+    if rendered is None:
+        logger.info(f"TPMS reschedule-request mail for '{event.get('activity')}' is switched off")
+        return {"sent": 0, "skipped": len(people.get(SIDE_STAFF) or [])}
+    subject, html = rendered
     sent = 0
     for person in people.get(SIDE_STAFF) or []:
         try:
@@ -860,6 +1187,21 @@ async def notify_reschedule_decision(event: dict, approved: bool, note: str = ""
         f'was <b>{verdict}</b>.{(" Note: " + note) if note else ""}</p>'
         "</div>"
     )
+    if not (people.get(SIDE_COMPANY) or []):
+        return {"sent": 0}
+    # {{Note_Line}} carries the optional sentence, because templates have no if/else.
+    mapping["Note_Line"] = (" Note: " + note) if note else ""
+
+    async def _mapping():
+        return mapping
+    rendered = await render_tpms_mail(
+        event.get("activity") or "",
+        EVENT_RESCHEDULE_APPROVED if approved else EVENT_RESCHEDULE_REJECTED,
+        SIDE_COMPANY, _mapping, subject, html)
+    if rendered is None:
+        logger.info(f"TPMS reschedule-{verdict} mail for '{event.get('activity')}' is switched off")
+        return {"sent": 0, "skipped": len(people.get(SIDE_COMPANY) or [])}
+    subject, html = rendered
     sent = 0
     for person in people.get(SIDE_COMPANY) or []:
         try:
@@ -964,11 +1306,22 @@ async def notify_form_submission(*, form_type: str, title: str, company_id: str,
     summary_sent = employee_sent = 0
 
     # 1) Respondent (HOD/MD) summary — template first, else default body.
+    # The TPMS activity this form belongs to — where the template screen keeps its switch.
+    try:
+        from app.models.forms import ACTIVITY_FORM_MAP
+        parent_activity = next((a for a, forms in ACTIVITY_FORM_MAP.items() if form_type in forms), "")
+    except Exception:
+        parent_activity = ""
+
     respondent = await _find(respondent_id)
-    if respondent and respondent.get("email"):
+    summary_state, summary_tpl = await resolve_mail_template(
+        title, EVENT_FORM_SUMMARY, SIDE_COMPANY, parent=parent_activity)
+    if summary_state == TPL_OFF:
+        logger.info(f"TPMS form summary mail for '{title}' is switched off")
+    if respondent and respondent.get("email") and summary_state != TPL_OFF:
         ctx = {**base, "Recipient_Name": respondent_name or respondent.get("full_name", ""),
                "Response_Table": _form_response_table(ratings or [], qlabel)}
-        tpl = await get_template(title, EVENT_FORM_SUMMARY, SIDE_COMPANY)
+        tpl = summary_tpl
         if tpl and tpl.get("body_html"):
             subject = fill(tpl.get("subject") or f"[{title}] Submission received – {{{{Month}}}}", ctx)
             html = _strip_form_links(fill(tpl["body_html"], ctx))
@@ -988,11 +1341,15 @@ async def notify_form_submission(*, form_type: str, title: str, company_id: str,
             logger.error(f"TPMS form summary mail failed: {e}")
 
     # 2) Per-employee scorecards (rating forms only) — template first, else default body.
-    if ratings:
+    scorecard_state, tpl_emp = (await resolve_mail_template(title, EVENT_FORM_SCORECARD, SIDE_COMPANY,
+                                                            parent=parent_activity)
+                                if ratings else (TPL_DEFAULT, None))
+    if ratings and scorecard_state == TPL_OFF:
+        logger.info(f"TPMS scorecard mails for '{title}' are switched off")
+    if ratings and scorecard_state != TPL_OFF:
         by_member: Dict[tuple, List[dict]] = {}
         for c in ratings:
             by_member.setdefault((str(c.get("member_id")), c.get("member_name") or ""), []).append(c)
-        tpl_emp = await get_template(title, EVENT_FORM_SCORECARD, SIDE_COMPANY)
         for (mid, mname), cells in by_member.items():
             member = await _find(mid)
             if not member or not member.get("email"):

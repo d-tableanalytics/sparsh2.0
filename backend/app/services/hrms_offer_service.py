@@ -877,7 +877,11 @@ async def respond_to_offer(code: str, payload: dict) -> dict:
         f"{doc.get('candidate_name')} has {verb} {doc['offer_no']}."
         + (f" Note: {payload.get('note')}" if payload.get("note") else ""),
         kind="success" if action == "accept" else "warning",
-        link="/hrms/offers", email=True)
+        link="/hrms/offers", email=True,
+        template="hrms_offer_response",
+        context={"verb": verb, "candidate_name": doc.get("candidate_name"), "offer_no": doc["offer_no"],
+                 "note": payload.get("note") or "",
+                 "note_part": (f" Note: {payload.get('note')}" if payload.get("note") else "")})
     if doc.get("created_by"):
         await notify_user(
             doc["created_by"], f"Offer {verb}: {doc.get('candidate_name')}",
