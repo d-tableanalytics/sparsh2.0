@@ -143,6 +143,19 @@ const SAMPLE = {
   candidate_name: 'Rahul Verma', employee_name: 'Asha Rao', employee_code: 'EMP-1201',
   scr_no: 'SCR-0007', sep_no: 'SEP-0003', prb_no: 'PRB-0004', offer_no: 'OFR-0011',
   remarks: 'Budget frozen this quarter', message: 'The standard message for this alert.',
+  // TPMS (keys are written as the TPMS templates write them). Optional ready-made sentences
+  // and tables preview empty, the way most real mails send them.
+  Title: 'A&O Review — December', Activity: 'Accountability & Ownership Rating',
+  Company_Name: 'MG Motors', Company_ID: 'c-1024', Event_Date: '2026-12-12', Event_Time: '15:20',
+  Status: 'Scheduled', Departments: 'Sales, Service', Comment: '', Calendar_Type: 'activity',
+  Session_Type: 'HOD', Schedule_ID: 'sch-5821', Staff_Assigner: 'Anil Mehta',
+  Company_Assigners: 'Priya Sharma', Recipient_Name: 'Priya Sharma', Days_Overdue: '2',
+  Doer_Name: 'Rahul Verma', Requested_By: 'Rahul Verma', New_Date: '2026-12-20',
+  Note: '', Note_Line: '', Departments_Row: '', Comment_Row: '',
+  Form_Title: 'Accountability Rating', Form_Type: 'Accountability Rating', Period: '2026-12',
+  Month: '2026-12', Form_Link: 'https://app.example.com/f/sample-link', Form_Link_2: '',
+  Form_Links: '', HOD_Name: 'Priya Sharma', Employee_Name: 'Rahul Verma', Submitted_On: '19 Dec 2026',
+  Total_Ratings: '12', Average_Rating: '4.2', Total_Questions: '6', Response_Table: '', Score_Table: '',
   // Inter-Departmental Feedback
   cycle_month: 'November 2026', department: 'HR', score: '72%', band: 'Amber',
   form_links: '<ul><li><b>HR</b> (from Sales) — <a href="#">Open feedback form</a></li></ul>',

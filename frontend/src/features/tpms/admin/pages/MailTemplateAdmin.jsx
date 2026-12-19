@@ -17,8 +17,7 @@ import {
 } from '../../../../services/tpmsApi';
 import { useAuth } from '../../../../context/AuthContext';
 import { isTpmsAdmin } from '../../access';
-import { SearchBox } from '../../../../pages/notifications/TemplateSearch';
-import { matchesQuery } from '../../../../pages/notifications/ntConfig';
+import { PreviewModal } from '../../../../pages/notifications/MessagePreview';
 
 /* ─────────────────────────────────────────────────────────────
    Admin Panel ▸ Notification Template Management (M12 + H1b).
@@ -352,6 +351,7 @@ const TemplateModal = ({ editing, preset, activityOptions, channel = 'mail', var
   const [form, setForm] = useState(() => seedForm(editing, preset, catalogue, channel));
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
+  const [showPreview, setShowPreview] = useState(false);
 
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
   const isWa = channel === 'whatsapp';
@@ -691,6 +691,12 @@ const TemplateModal = ({ editing, preset, activityOptions, channel = 'mail', var
           )}
 
           <div className="flex items-center justify-end gap-2 pt-1">
+            {!isWa && (
+              <button type="button" onClick={() => setShowPreview(true)} disabled={saving}
+                className="mr-auto inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[var(--border)] text-[13px] font-bold text-[var(--text-main)] hover:bg-[var(--input-bg)] transition-colors disabled:opacity-50">
+                <Eye size={14} /> Preview
+              </button>
+            )}
             <button type="button" onClick={onClose} disabled={saving}
               className="px-4 py-2 rounded-lg text-[13px] font-bold text-[var(--text-muted)] hover:bg-[var(--input-bg)] transition-colors disabled:opacity-50">
               Cancel
@@ -703,6 +709,19 @@ const TemplateModal = ({ editing, preset, activityOptions, channel = 'mail', var
           </div>
         </form>
       </MotionDiv>
+      {/* What the text as typed would send. An empty body sends the built-in email, so that
+          is what is shown for it. Opened above this editor. */}
+      <AnimatePresence>
+        {showPreview && (
+          <PreviewModal key="editor-preview" z="z-[60]" channel="email"
+            title={entry?.label || form.event}
+            subtitle={`${form.activity === '*' ? 'All activities' : form.activity} · ${entry ? sideLabel(entry, form.side) : form.side}`}
+            row={(form.body_html || '').trim()
+              ? { subject: form.subject, body: form.body_html }
+              : { subject: entry?.default_subject || form.subject, body: entry?.default_body || '' }}
+            onClose={() => setShowPreview(false)} />
+        )}
+      </AnimatePresence>
     </MotionDiv>
   );
 };
@@ -733,19 +752,19 @@ const emailState = (rows, scope, side, event) => {
  * template was ever saved — so an email that has only ever used its built-in wording (the
  * escalations, for instance) is still listed, can be edited, and can be switched off.
  */
-const EmailEventsOverview = ({ catalogue, rows, scope, admin, onToggle, onEdit, query = '', focusEvent = '' }) => {
+/** What an email row actually sends now: its own wording when it has a body, else the built-in
+ *  email (a row with an empty body sends the built-in one — subject included). */
+const effectiveMail = (row, entry) => (row && (row.body_html || '').trim()
+  ? { subject: row.subject || entry?.default_subject || '', body: row.body_html }
+  : { subject: entry?.default_subject || row?.subject || '', body: entry?.default_body || '' });
+
+const EmailEventsOverview = ({ catalogue, rows, scope, admin, onToggle, onEdit, onPreview, focusEvent = '' }) => {
   const scopeText = scope === '*' ? 'all activities' : scope;
-  // Grouped, then narrowed by the search box: an email matches on its name, what triggers it,
-  // its group, its side, its technical name or the subject it sends.
+  // Grouped as the catalogue orders them; every email of the scope, one row per side.
+  // (Finding an email is the page's own search, at the top of Notification Templates.)
   const groups = [];
   catalogue.forEach((e) => {
     e.sides.forEach((side) => {
-      if (query.trim()) {
-        const st = emailState(rows, scope, side, e.event);
-        const subject = st.custom ? ((st.own || st.inherited).subject || e.default_subject) : e.default_subject;
-        const text = [e.label, e.description, e.group, e.event, sideLabel(e, side), subject].join(' • ');
-        if (!matchesQuery(text, query)) return;
-      }
       let g = groups.find((x) => x.name === e.group);
       if (!g) { g = { name: e.group, items: [] }; groups.push(g); }
       g.items.push({ entry: e, side });
@@ -757,11 +776,6 @@ const EmailEventsOverview = ({ catalogue, rows, scope, admin, onToggle, onEdit, 
       title="Emails by event"
       subtitle={`Every TPMS email for ${scopeText}. Switch any of them off, or edit the wording.`}
       icon={ListChecks}>
-      {groups.length === 0 && (
-        <p className="px-5 py-10 text-center text-[12.5px] font-bold text-[var(--text-muted)]">
-          No TPMS email matches “{query.trim()}”.
-        </p>
-      )}
       <div className="divide-y divide-[var(--border)]">
         {groups.map((g) => (
           <div key={g.name} className="py-1">
@@ -793,6 +807,10 @@ const EmailEventsOverview = ({ catalogue, rows, scope, admin, onToggle, onEdit, 
                     </p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
+                    <button type="button" onClick={() => onPreview(entry, side, st)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11.5px] font-bold text-[var(--text-main)] border border-[var(--border)] hover:bg-[var(--input-bg)] transition-colors">
+                      <Eye size={12} /> Preview
+                    </button>
                     <button type="button" onClick={() => onEdit(entry, side, st)}
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11.5px] font-bold text-[var(--accent-indigo)] bg-[var(--accent-indigo-bg)] border border-[var(--accent-indigo-border)] hover:opacity-90 transition-opacity">
                       <Pencil size={12} /> {st.own ? 'Edit' : 'Customise'}
@@ -850,8 +868,8 @@ const MailTemplateAdmin = ({ embedded = false, channel: fixedChannel, createPres
   // overview needs both the activity's rows and the "*" rows to say what each email does.
   const [catalogue, setCatalogue] = useState([]);
   const [allMail, setAllMail] = useState([]);
-  // Narrows both the overview and the saved-templates table.
-  const [query, setQuery] = useState('');
+  // { title, subtitle, row: { subject, body } } — the email preview open over the list.
+  const [preview, setPreview] = useState(null);
 
   const isWhatsapp = channel === 'whatsapp';
   const channelLabel = isWhatsapp ? 'WhatsApp' : 'Email';
@@ -1021,6 +1039,28 @@ const MailTemplateAdmin = ({ embedded = false, channel: fixedChannel, createPres
     setModalOpen(true);
   };
 
+  /** Overview ▸ Preview: exactly what this email sends right now, with sample details. */
+  const requestPreview = (entry, side, st) => {
+    const mail = effectiveMail(st.own || st.inherited, entry);
+    setPreview({
+      title: entry.label,
+      subtitle: `${scope === '*' ? 'All activities' : scope} · ${sideLabel(entry, side)}`
+        + (st.active ? '' : ' · currently switched off'),
+      row: mail,
+    });
+  };
+
+  /** Table ▸ Preview of one saved email row. */
+  const requestRowPreview = (t) => {
+    const entry = entryFor(catalogue, t.event);
+    setPreview({
+      title: entry?.label || t.event,
+      subtitle: `${t.activity === '*' ? 'All activities' : t.activity} · ${entry ? sideLabel(entry, t.side) : t.side}`
+        + (t.active === false ? ' · currently switched off' : ''),
+      row: effectiveMail(t, entry),
+    });
+  };
+
   /** Table ▸ toggle, with the email's name and its switch-off warning. */
   const requestRowToggle = (t) => {
     const entry = entryFor(catalogue, t.event);
@@ -1045,14 +1085,7 @@ const MailTemplateAdmin = ({ embedded = false, channel: fixedChannel, createPres
   // Form activity dropdown: catch-all '*' first, then every activity.
   const formActivityOptions = useMemo(() => ['*', ...activities], [activities]);
 
-  // The table, narrowed by the search box (activity, event name, side, subject / Meta template).
-  const shownTemplates = query.trim()
-    ? (templates || []).filter((t) => matchesQuery([
-      t.activity, t.event, entryFor(catalogue, t.event)?.label, t.side,
-      t.subject, t.meta_template_name, t.name,
-    ].join(' • '), query))
-    : (templates || []);
-  const pTemplates = usePaged(shownTemplates, 10);
+  const pTemplates = usePaged(templates || [], 10);
   const pLibrary = usePaged(library || [], 10);
 
   function openWiring(row = null) { setPreset(null); setModalKind('wiring'); setEditing(row); setModalOpen(true); }
@@ -1112,11 +1145,7 @@ const MailTemplateAdmin = ({ embedded = false, channel: fixedChannel, createPres
               An activity without one uses the &quot;*&quot; (all activities) template.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <SearchBox value={query} onChange={setQuery} className="w-full sm:w-72"
-              placeholder={`Search TPMS ${isWhatsapp ? 'WhatsApp' : 'emails'}…`} />
-            <FilterSelect value={filter} onChange={setFilter} options={filterOptions} />
-          </div>
+          <FilterSelect value={filter} onChange={setFilter} options={filterOptions} />
         </div>
       )}
 
@@ -1267,7 +1296,8 @@ const MailTemplateAdmin = ({ embedded = false, channel: fixedChannel, createPres
       {/* ── Every TPMS email for the chosen scope, saved template or not, each with its switch. ── */}
       {!isWhatsapp && catalogue.length > 0 && (
         <EmailEventsOverview catalogue={catalogue} rows={allMail} scope={scope} admin={admin}
-          onToggle={requestToggle} onEdit={requestEdit} query={query} focusEvent={focusEvent} />
+          onToggle={requestToggle} onEdit={requestEdit} onPreview={requestPreview}
+          focusEvent={focusEvent} />
       )}
 
       {/* ── The notification wiring: which approved template fires for which activity × side ×
@@ -1282,16 +1312,14 @@ const MailTemplateAdmin = ({ embedded = false, channel: fixedChannel, createPres
             <Plus size={13} /> {isWhatsapp ? 'Add Notification' : 'Add Template'}
           </button>
         )}>
-        {shownTemplates.length === 0 ? (
+        {templates.length === 0 ? (
           <div className="flex flex-col items-center gap-3 px-5 py-12 text-center">
             <span className="w-11 h-11 rounded-2xl bg-[var(--accent-indigo-bg)] text-[var(--accent-indigo)] flex items-center justify-center">
               {isWhatsapp ? <MessageCircle size={20} /> : <Mail size={20} />}
             </span>
             <p className="text-[13px] font-bold text-[var(--text-main)]">No notifications found</p>
             <p className="text-[12px] text-[var(--text-muted)] max-w-md">
-              {query.trim()
-                ? `No saved template matches “${query.trim()}”.`
-                : filter
+              {filter
                 ? 'None match this filter.'
                 : isWhatsapp
                   ? 'Wire an approved template above to an activity, side and event to start sending.'
@@ -1331,10 +1359,18 @@ const MailTemplateAdmin = ({ embedded = false, channel: fixedChannel, createPres
                       </div>
                     </Td>
                     <Td align="right">
-                      <button type="button" onClick={() => openWiring(t)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11.5px] font-bold text-[var(--accent-indigo)] bg-[var(--accent-indigo-bg)] border border-[var(--accent-indigo-border)] hover:opacity-90 transition-opacity">
-                        <Pencil size={12} /> Edit
-                      </button>
+                      <div className="inline-flex items-center gap-1.5">
+                        {!isWhatsapp && (
+                          <button type="button" onClick={() => requestRowPreview(t)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11.5px] font-bold text-[var(--text-main)] border border-[var(--border)] hover:bg-[var(--input-bg)] transition-colors">
+                            <Eye size={12} /> Preview
+                          </button>
+                        )}
+                        <button type="button" onClick={() => openWiring(t)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11.5px] font-bold text-[var(--accent-indigo)] bg-[var(--accent-indigo-bg)] border border-[var(--accent-indigo-border)] hover:opacity-90 transition-opacity">
+                          <Pencil size={12} /> Edit
+                        </button>
+                      </div>
                     </Td>
                   </tr>
                 );
@@ -1384,6 +1420,13 @@ const MailTemplateAdmin = ({ embedded = false, channel: fixedChannel, createPres
             onCancel={() => setConfirmTarget(null)}
             onConfirm={applyStatusChange}
           />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {preview && (
+          <PreviewModal key="tpms-preview" title={preview.title} subtitle={preview.subtitle}
+            channel="email" row={preview.row} onClose={() => setPreview(null)} />
         )}
       </AnimatePresence>
 

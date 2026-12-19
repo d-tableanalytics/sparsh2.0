@@ -116,14 +116,15 @@ export const WhatsAppMessagePreview = ({ template, bodyFields = [], fallbackBody
   );
 };
 
-/** Read-only preview of a saved template, opened from a list row. */
-export const PreviewModal = ({ title, subtitle, channel, row, approved = [], onClose }) => {
+/** Read-only preview of a saved template, opened from a list row. `z` lifts it above an
+ *  editor it is opened from. */
+export const PreviewModal = ({ title, subtitle, channel, row, approved = [], onClose, z }) => {
   const template = channel === 'whatsapp' && row?.meta_template_name
     ? approved.find((t) => t.name === row.meta_template_name) || null
     : null;
   const heldByMeta = channel === 'whatsapp' && !!row?.meta_template_name && !template;
   return (
-    <Modal onClose={onClose} width={channel === 'email' ? 'max-w-2xl' : 'max-w-lg'}>
+    <Modal onClose={onClose} width={channel === 'email' ? 'max-w-2xl' : 'max-w-lg'} {...(z ? { z } : {})}>
       <ModalHeader icon={Eye} title={title} subtitle={subtitle} onClose={onClose} />
       <div className="px-5 py-4 space-y-3 overflow-y-auto">
         {channel === 'email' ? (
