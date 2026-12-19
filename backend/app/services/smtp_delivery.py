@@ -577,7 +577,22 @@ delivery = SmtpDeliveryService()
 
 
 async def send_message(message, to_addrs: List[str]) -> Tuple[bool, Optional[str]]:
-    return await delivery.send_message(message, to_addrs)
+    """Every email in the application leaves through here (notification_service and the IDF
+    report package both call it), so this is where the delivery guard is applied.
+
+    live      → unchanged: (ok, error) from the pooled sender.
+    log_only  → (False, "[suppressed] …") without opening a connection.
+    redirect  → a copy addressed only to MAIL_REDIRECT_TO is sent; on success the result is
+                (True, "[redirected] …") so the caller can log it as redirected, not sent.
+    """
+    from app.services import delivery_guard
+    action, message, to_addrs, note = delivery_guard.guard_mail(message, to_addrs)
+    if action == "suppress":
+        return False, note
+    ok, error = await delivery.send_message(message, to_addrs)
+    if ok and note:
+        return True, note
+    return ok, error
 
 
 async def close(reason: str = "shutdown") -> None:

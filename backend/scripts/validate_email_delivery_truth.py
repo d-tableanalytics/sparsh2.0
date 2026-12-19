@@ -151,11 +151,17 @@ async def check_reminder_reports_real_result():
     async def fake_map(*a, **k):
         return {"Title": "T", "Activity": "A"}
 
-    real = (ns.send_email_notification, tns.get_template, tns.build_map)
+    # The reminder now resolves its template through resolve_mail_template (which honours the
+    # On/Off switch); stub that too so this check still never touches a database.
+    async def fake_resolve(*a, **k):
+        return tns.TPL_ON, await fake_template()
+
+    real = (ns.send_email_notification, tns.get_template, tns.build_map, tns.resolve_mail_template)
     try:
         ns.send_email_notification = fake_send
         tns.get_template = fake_template
         tns.build_map = fake_map
+        tns.resolve_mail_template = fake_resolve
         user = {"_id": "u1", "email": "a@x.com", "company_id": "c1", "full_name": "A"}
         event = {"_id": "e1", "activity": "WRM", "company_id": "c1", "start": "2026-08-17T10:00"}
 
@@ -165,7 +171,8 @@ async def check_reminder_reports_real_result():
         check("NOT delivered -> False (was hardcoded True)",
               await rs._send_tpms_reminder_email(user, event) is False)
     finally:
-        ns.send_email_notification, tns.get_template, tns.build_map = real
+        (ns.send_email_notification, tns.get_template, tns.build_map,
+         tns.resolve_mail_template) = real
 
 
 # ─────────────────────────────────────────────────────────────

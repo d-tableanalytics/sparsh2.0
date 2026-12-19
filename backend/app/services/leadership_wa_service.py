@@ -731,6 +731,13 @@ async def _post_template(phone: str, template_name: str, language: str,
     }
     log_text = f"[leadership:{template_name}] " + " | ".join(str(p) for p in params)
 
+    from app.services import delivery_guard
+    if delivery_guard.whatsapp_blocked():
+        # WHATSAPP_DELIVERY_MODE=log_only (development only). Reported as not sent, so the
+        # Leadership ledger is never stamped "sent" for a message that did not leave.
+        logger.warning("Leadership WhatsApp suppressed: %s to %s", template_name, to)
+        return {"ok": False, "error": delivery_guard.whatsapp_suppressed_error()}
+
     try:
         response = requests.post(_wa_endpoint(), json=payload,
                                  headers=_wa_headers(), timeout=20)

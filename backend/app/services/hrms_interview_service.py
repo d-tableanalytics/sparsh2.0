@@ -857,7 +857,13 @@ async def _notify_scheduled(doc: dict, *, rescheduled: bool) -> None:
         doc["interviewer_id"],
         f"Interview {verb}: {doc.get('candidate_name')}",
         f"{doc['round']} on {when_text} ({doc['duration_min']} min). {where}".strip(),
-        link="/hrms/interviews", email=True)
+        link="/hrms/interviews", email=True,
+        template="hrms_interview_scheduled",
+        context={"verb": verb, "candidate_name": doc.get("candidate_name"), "round": doc["round"],
+                 "when": when_text, "duration": doc["duration_min"], "where": where,
+                 # The standard text ends "… min). <where>" and is stripped, so with no place
+                 # it ends at "min)." — {{where_part}} carries the space and the place together.
+                 "where_part": f" {where}".rstrip() if str(where).strip() else ""})
 
 
 def invite_for(doc: dict, *, cancelled: bool = False) -> str:
@@ -1014,7 +1020,9 @@ async def cancel_interview(actor: dict, company_id: str, interview_no: str) -> d
     await notify_user(
         current["interviewer_id"], f"Interview cancelled: {current.get('candidate_name')}",
         f"The {current.get('round')} has been cancelled.", kind="warning",
-        link="/hrms/interviews", email=True)
+        link="/hrms/interviews", email=True,
+        template="hrms_interview_cancelled",
+        context={"candidate_name": current.get("candidate_name"), "round": current.get("round")})
     return {"cancelled": True, "interview_no": interview_no}
 
 

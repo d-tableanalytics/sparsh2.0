@@ -158,7 +158,10 @@ async def _notify_follow_up(company_id: str, employee_code: str, milestone: str,
         company_id, ["HR"], f"Pulse survey follow-up: {name}",
         f'{name} ({employee_code}) scored {average:.1f}/5 on their {milestone}-day pulse '
         f'survey — at or below the follow-up threshold. A conversation is recommended.',
-        kind="warning", link="/hrms/pulse-surveys", email=True)
+        kind="warning", link="/hrms/pulse-surveys", email=True,
+        template="hrms_pulse_followup",
+        context={"employee_name": name, "employee_code": employee_code, "score": f"{average:.1f}",
+                 "milestone": milestone})
     await get_collection(COLL_PULSE_RESPONSES).update_one(
         {"_id": row["_id"]}, {"$set": {"follow_up_notified": True}})
     await audit(None, AUDIT_PULSE_FOLLOW_UP, ENTITY_PULSE_RESPONSE,
@@ -254,6 +257,7 @@ async def _issue_one(company_id: str, employee_code: str, employee_name: Optiona
                 profile["user_id"], f"Your {milestone}-day check-in is ready",
                 "A short pulse survey about your first weeks is ready — your honest "
                 "feedback helps us support you better.",
-                kind="info", link="/hrms/pulse-surveys", email=True)
+                kind="info", link="/hrms/pulse-surveys", email=True,
+                template="hrms_pulse_ready", context={"milestone": milestone})
     except Exception as e:
         print(f"[WARN] HRMS pulse survey notification failed for {employee_code}: {e}")

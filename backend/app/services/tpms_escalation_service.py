@@ -347,6 +347,17 @@ async def retry_failed_escalation_mail() -> dict:
             dropped += 1
             continue
 
+        # Was this escalation email switched off after the first attempt failed? Then the held
+        # copy must not go out either — "off" means no email, including a retry.
+        kind = _STAGE_EVENT.get(row.get("stage"))
+        if kind and await _escalation_mail_off(row.get("activity") or "", kind):
+            await col.update_one({"_id": row["_id"]},
+                                 {"$set": {"delivered": False, "dropped": True,
+                                           "dropped_reason": "switched off in Email Templates",
+                                           "next_retry_at": None, "subject": None, "html": None}})
+            dropped += 1
+            continue
+
         subject, html = row.get("subject") or "", row.get("html") or ""
         if not subject or not html:
             # Nothing to re-send (a row from before the payload was retained).
@@ -409,6 +420,46 @@ async def _event_is_closed(event_id: str) -> bool:
     return False
 
 
+# ── Editable / switchable escalation emails ──────────────────────────────────────────────────
+# Each stage's email is a TPMS template (activity × "staff" × escalation_*), managed in Email
+# Templates ▸ TPMS. One template serves the whole escalation list (owner, HOD, HR, MD, SMOps),
+# because it is one email to all of them — it is keyed on the "staff" side by convention.
+#   no template        → the built-in email below, byte-for-byte as before
+#   template on        → its subject/body
+#   template off       → no email; the stage still advances and day 3 still marks Lapsed
+_STAGE_EVENT = {
+    "tpms_escalation_pending": "escalation_pending",
+    "tpms_escalation_critical": "escalation_critical",
+    "tpms_escalation_lapsed": "escalation_lapsed",
+}
+
+
+async def _escalation_mail_off(activity: str, kind: str) -> bool:
+    from app.services.tpms_notify_service import SIDE_STAFF, is_mail_off
+    try:
+        return await is_mail_off(activity, kind, SIDE_STAFF)
+    except Exception as e:
+        # A template lookup failure must not silence an escalation: send the built-in email.
+        logger.error("TPMS escalation template lookup failed (%s) — sending the built-in email", e)
+        return False
+
+
+async def _escalation_mail(event: dict, kind: str, overdue: int,
+                           default_subject: str, default_html: str):
+    """(subject, html) for one escalation stage, or None when that email is switched off."""
+    from app.services.tpms_notify_service import SIDE_STAFF, build_map, render_tpms_mail
+
+    async def _mapping():
+        return await build_map(event, {"Days_Overdue": str(overdue)})
+    try:
+        return await render_tpms_mail(event.get("activity") or "", kind, SIDE_STAFF, _mapping,
+                                      default_subject, default_html)
+    except Exception as e:
+        # Never let a template problem stop an escalation: fall back to the built-in email.
+        logger.error("TPMS escalation template render failed (%s) — sending the built-in email", e)
+        return default_subject, default_html
+
+
 # ─────────────────────────────────────────────────────────────
 # ENGINE A — runEscalationLadder (code.js:3755). Daily ~07:00.
 # ─────────────────────────────────────────────────────────────
@@ -447,15 +498,17 @@ async def run_escalation_ladder() -> dict:
         if overdue >= LADDER_PENDING_DAYS and stage < 1:
             to = recipients["owners"] + recipients["hods"] + recipients["hrs"]
             if to:
-                await _send(
-                    to,
+                mail = await _escalation_mail(
+                    event, "escalation_pending", overdue,
                     f"[Pending Action] {title} – {activity} not updated",
                     _esc_body(event, "Pending Action Escalation",
                               f"This activity was scheduled on {event_day} and has not been "
-                              "marked complete. Please update its status today."),
-                    "tpms_escalation_pending",
-                    cc=recipients["smops"], event=event,
-                )
+                              "marked complete. Please update its status today."))
+                if mail:
+                    await _send(to, mail[0], mail[1], "tpms_escalation_pending",
+                                cc=recipients["smops"], event=event)
+                else:
+                    logger.info("TPMS escalation_pending email for '%s' is switched off", activity)
             updates["esc_stage"] = stage = 1
             pending += 1
 
@@ -463,15 +516,17 @@ async def run_escalation_ladder() -> dict:
         if overdue >= LADDER_CRITICAL_DAYS and stage < 2:
             to = recipients["mds"] or (recipients["hods"] + recipients["hrs"])
             if to:
-                await _send(
-                    to,
+                mail = await _escalation_mail(
+                    event, "escalation_critical", overdue,
                     f"[CRITICAL] {title} – {activity} overdue",
                     _esc_body(event, "Critical Escalation",
                               f"This activity (scheduled {event_day}) is still not completed "
-                              "after 2 days. Immediate attention required before it lapses."),
-                    "tpms_escalation_critical",
-                    cc=recipients["smops"] + recipients["owners"], event=event,
-                )
+                              "after 2 days. Immediate attention required before it lapses."))
+                if mail:
+                    await _send(to, mail[0], mail[1], "tpms_escalation_critical",
+                                cc=recipients["smops"] + recipients["owners"], event=event)
+                else:
+                    logger.info("TPMS escalation_critical email for '%s' is switched off", activity)
             updates["esc_stage"] = stage = 2
             critical += 1
 
@@ -480,15 +535,17 @@ async def run_escalation_ladder() -> dict:
             to = (recipients["owners"] + recipients["hods"]
                   + recipients["hrs"] + recipients["mds"])
             if to:
-                await _send(
-                    to,
+                mail = await _escalation_mail(
+                    event, "escalation_lapsed", overdue,
                     f"[LAPSED] {title} – {activity}",
                     _esc_body(event, "Activity Lapsed",
                               f"This activity (scheduled {event_day}) was not completed within "
-                              "the allowed window and has been automatically marked LAPSED."),
-                    "tpms_escalation_lapsed",
-                    cc=recipients["smops"], event=event,
-                )
+                              "the allowed window and has been automatically marked LAPSED."))
+                if mail:
+                    await _send(to, mail[0], mail[1], "tpms_escalation_lapsed",
+                                cc=recipients["smops"], event=event)
+                else:
+                    logger.info("TPMS escalation_lapsed email for '%s' is switched off", activity)
             updates.update({
                 "esc_stage": 3,
                 "tpms_status": STATUS_LAPSED,

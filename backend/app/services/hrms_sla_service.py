@@ -452,7 +452,10 @@ async def escalate_if_breached(actor: Optional[dict], company_id: str, req: dict
         company_id, ["HR", "MD"],
         f"SLA breached on {request_no}",
         f'{detail} ({req.get("designation_name") or "the role"})',
-        kind="warning", link=f"/hrms/requisitions/{request_no}", email=True)
+        kind="warning", link=f"/hrms/requisitions/{request_no}", email=True,
+        template="hrms_sla_breached",
+        context={"request_no": request_no, "detail": detail,
+                 "designation": req.get("designation_name") or "the role"})
     return True
 
 

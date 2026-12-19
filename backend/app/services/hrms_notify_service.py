@@ -50,6 +50,69 @@ async def _resolve_user(user_id: str) -> Optional[dict]:
     return None
 
 
+_drift_warned: set = set()
+
+
+def _display_name(user: Optional[dict]) -> str:
+    u = user or {}
+    return (u.get("full_name")
+            or " ".join(filter(None, [u.get("first_name"), u.get("last_name")])).strip()
+            or u.get("display_name") or u.get("email") or "")
+
+
+def _check_default_drift(template: str, ctx: dict, title: str, message: str) -> None:
+    """Log once if a built-in template no longer renders to the text the code sends.
+
+    Never changes what is sent — the default path always sends the code's own title/message.
+    It exists so a mismatch between hrms_alert_templates and a call site shows up in the logs
+    (the editor would otherwise pre-fill slightly different wording) instead of going unseen.
+    """
+    if template in _drift_warned:
+        return
+    try:
+        from app.services.notification_service import DEFAULT_TEMPLATES, render_template
+        default = DEFAULT_TEMPLATES.get(f"{template}_email") or {}
+        if (render_template(default.get("subject") or "", ctx) != title
+                or render_template(default.get("body") or "", ctx) != message):
+            _drift_warned.add(template)
+            print(f"[WARN] HRMS alert '{template}': built-in template wording differs from the "
+                  f"text the code sends (the code's text was sent; update hrms_alert_templates).")
+    except Exception:
+        pass
+
+
+async def _alert_email(user: dict, template: str, context: Optional[dict],
+                       title: str, message: str):
+    """(subject, body) for one HRMS alert email, or None when it is switched off.
+
+    Resolved like every Notification Templates email (fetch_template): the recipient's company
+    template, else the default template, else the built-in one.
+      • No template saved → the code's own `title` / `message`, byte-for-byte as before.
+      • A saved, active template → its subject and body, filled from `context` (plus {{name}},
+        {{title}}, {{message}}). An empty subject or body falls back to the code's text.
+      • A saved template switched off → None: no email (the bell notification still goes).
+    Any failure here falls back to the code's text — a template problem must never stop HR
+    hearing about a requisition, an exit or a probation decision.
+    """
+    try:
+        from app.services.notification_service import fetch_template, render_template
+        ctx = {**(context or {}), "name": _display_name(user), "title": title, "message": message}
+        company_id = user.get("company_id")
+        tpl = await fetch_template(f"{template}_email", str(company_id) if company_id else None)
+        if tpl is None:
+            return None
+        if "_id" not in tpl:
+            # The built-in entry (nothing saved): send exactly what the code built.
+            _check_default_drift(template, ctx, title, message)
+            return title, message
+        subject = render_template(tpl.get("subject") or "", ctx) if (tpl.get("subject") or "").strip() else title
+        body = render_template(tpl.get("body") or "", ctx) if (tpl.get("body") or "").strip() else message
+        return subject, body
+    except Exception as e:
+        print(f"[WARN] HRMS alert template '{template}' could not be resolved ({e}) — sending the standard text")
+        return title, message
+
+
 async def notify_user(
     user_id: str,
     title: str,
@@ -57,11 +120,18 @@ async def notify_user(
     kind: str = KIND_INFO,
     link: Optional[str] = None,
     email: bool = False,
+    template: Optional[str] = None,
+    context: Optional[dict] = None,
 ) -> None:
     """Notify one user in-app, and optionally by email. Never raises.
 
     `link` is stored in the notification meta so the bell can deep-link into the HRMS
     screen the notification is about.
+
+    `template` names the HRMS Alerts trigger this email belongs to (see hrms_alert_templates);
+    `context` carries its placeholders. With a template the email follows Notification
+    Templates (editable, switchable — see _alert_email); without one it is sent exactly as
+    before. The in-app notification always uses `title` / `message`, whatever the template.
     """
     try:
         meta = {"module": "hrms"}
@@ -79,13 +149,19 @@ async def notify_user(
         user = await _resolve_user(user_id)
         address = (user or {}).get("email")
         if address:
+            subject, body = title, message
+            if template:
+                mail = await _alert_email(user, template, context, title, message)
+                if mail is None:
+                    return  # switched off in Notification Templates ▸ HRMS Alerts
+                subject, body = mail
             await send_email_notification(
                 to_email=address,
-                subject=title,
-                message=message,
+                subject=subject,
+                message=body,
                 user_id=str(user_id),
                 slug="hrms",
-                meta={"module": "hrms"},
+                meta={"module": "hrms", **({"template": template} if template else {})},
             )
     except Exception as e:
         print(f"[WARN] HRMS email notify failed for {user_id}: {e}")
@@ -98,6 +174,8 @@ async def notify_users(
     kind: str = KIND_INFO,
     link: Optional[str] = None,
     email: bool = False,
+    template: Optional[str] = None,
+    context: Optional[dict] = None,
 ) -> None:
     """Notify several users. De-duplicates ids and skips falsy entries, so callers can
     pass an assembled recipient list without pre-cleaning it."""
@@ -107,7 +185,8 @@ async def notify_users(
         if not key or key in seen:
             continue
         seen.add(key)
-        await notify_user(key, title, message, kind=kind, link=link, email=email)
+        await notify_user(key, title, message, kind=kind, link=link, email=email,
+                          template=template, context=context)
 
 
 async def notify_hrms_role(
@@ -119,6 +198,8 @@ async def notify_hrms_role(
     link: Optional[str] = None,
     email: bool = False,
     exclude_user_ids: Optional[List[str]] = None,
+    template: Optional[str] = None,
+    context: Optional[dict] = None,
 ) -> None:
     """Notify everyone in a company holding one of the given governance roles.
 
@@ -153,7 +234,8 @@ async def notify_hrms_role(
         skip = {str(u) for u in (exclude_user_ids or []) if u}
         await notify_users(
             [str(r["_id"]) for r in rows if str(r["_id"]) not in skip],
-            title, message, kind=kind, link=link, email=email
+            title, message, kind=kind, link=link, email=email,
+            template=template, context=context,
         )
     except Exception as e:
         print(f"[WARN] HRMS role notify failed for company {company_id}: {e}")

@@ -301,4 +301,10 @@ async def _raise_at_risk(company_id: str, candidate: dict, req: dict,
                   req.get("created_by"),
                   req.get("assignee_id")]
     await notify_users([r for r in recipients if r], title, message,
-                       kind="warning", link="/hrms/preboarding", email=True)
+                       kind="warning", link="/hrms/preboarding", email=True,
+                       template="hrms_preboarding_at_risk",
+                       context={"candidate_name": candidate.get("candidate_name"),
+                                "mode": touchpoint["mode"], "contacted_at": touchpoint["contacted_at"],
+                                "notes": touchpoint.get("notes") or "no note recorded",
+                                "counter_offer_note": ("\nA counter-offer was disclosed."
+                                                       if touchpoint.get("counter_offer_disclosed") else "")})

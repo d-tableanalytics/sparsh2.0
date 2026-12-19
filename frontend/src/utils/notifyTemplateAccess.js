@@ -24,5 +24,7 @@ export const canManageHrmsComms = (user) => isNotifyAdmin(user) && canAccessHrms
 /** Presentation only: hide a module whose feature this admin cannot reach. */
 export const canSeeGeneralModule = (user, key) => {
   if (key === 'delegation' || key === 'checklist') return canAccessTaskManagement(user);
+  // HRMS's own-team alert emails — shown only to an admin who can reach HRMS.
+  if (key === 'hrms_alerts') return canAccessHrms(user);
   return true;
 };

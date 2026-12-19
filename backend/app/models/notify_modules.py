@@ -38,6 +38,7 @@ MODULE_UPCOMING = "upcoming"
 MODULE_TODO = "todo"
 MODULE_SYSTEM = "system"
 MODULE_IDF = "idf"
+MODULE_HRMS_ALERTS = "hrms_alerts"
 
 SEND_TEMPLATE_ONLY = "template_only"
 SEND_BUILTIN_FALLBACK = "builtin_fallback"
@@ -63,6 +64,8 @@ CHECKLIST_SERIES_COMPLETED = "checklist_series_completed"
 
 # Inter-Departmental Feedback placeholders, per trigger (kept with its built-in templates).
 from app.services.idf_templates import IDF_TRIGGER_VARIABLES as _IDF_VARS  # noqa: E402
+# HRMS internal alerts — triggers, placeholders and built-in wording live with the templates.
+from app.services.hrms_alert_templates import HRMS_ALERTS as _HRMS_ALERTS, COMMON_VARS as _HRMS_COMMON  # noqa: E402
 
 
 def _trigger(slug: str, label: str, description: str, channels=BOTH, group: str = "",
@@ -115,6 +118,10 @@ EVENT_VARIABLES = [  # send_event_created_email / _updated_ / _deleted_
     "name", "user_name", "event_title", "topic", "session_type", "date", "day", "time",
     "event_datetime", "meeting_link", "description", "batch_name", "quarter",
     "created_by", "deleted_by",
+]
+
+CONFLICT_VARIABLES = [  # send_conflict_notification_email
+    "user_name", "name", "full_name", "event_title", "event_time", "existing_event", "existing_time",
 ]
 
 SESSION_VARIABLES = [  # send_session_complete_email / send_attendance_*_email
@@ -268,6 +275,15 @@ NOTIFY_MODULES: Dict[str, dict] = {
                      "A session or event is changed or moved. Goes to its attendees."),
             _trigger("event_deleted", "Event Cancelled",
                      "A session or event is cancelled. Goes to its attendees."),
+            # Formerly written in code (notification_service.send_conflict_notification_email).
+            # Built-in wording in DEFAULT_TEMPLATES; email only, as it always was.
+            _trigger("schedule_conflict", "Schedule Conflict",
+                     "A session is saved at a time that overlaps another session for the same "
+                     "person. Goes to that person, asking them to reschedule.",
+                     channels=EMAIL_ONLY, group="Conflicts", variables=CONFLICT_VARIABLES),
+            _trigger("schedule_conflict_company_copy", "Schedule Conflict — Company Copy",
+                     "The same conflict, copied once per save to the person's company email.",
+                     channels=EMAIL_ONLY, group="Conflicts", variables=CONFLICT_VARIABLES),
         ],
     },
     MODULE_SESSION: {
@@ -417,6 +433,24 @@ NOTIFY_MODULES: Dict[str, dict] = {
             _trigger("idf_action_review_due", "Action Review Due",
                      "An action's weekly / fortnightly review comes round. Goes to its owner.",
                      channels=EMAIL_ONLY, group="Action plans", variables=_IDF_VARS["idf_action_review_due"]),
+        ],
+    },
+    # HRMS emails to the ERP's own people (HR, MD, hiring managers, recruiters, employees) —
+    # formerly the bell notification's text, written in code. Candidate-facing emails are the
+    # separate "HRMS ▸ Candidate Communications" templates and are unaffected. Every trigger is
+    # email only: the bell notification is not a template and always goes out.
+    MODULE_HRMS_ALERTS: {
+        "key": MODULE_HRMS_ALERTS,
+        "label": "HRMS Alerts",
+        "description": ("Emails HRMS sends to your own team — requisitions, scorecards, interviews, "
+                        "offers, onboarding, probation and exits. Switching one off stops the email "
+                        "only; the in-app notification still appears."),
+        "send_rule": SEND_BUILTIN_FALLBACK,
+        "variables": sorted({v for a in _HRMS_ALERTS for v in a["variables"]} | set(_HRMS_COMMON)),
+        "triggers": [
+            _trigger(a["slug"], a["label"], a["description"], channels=EMAIL_ONLY, group=a["group"],
+                     variables=list(a["variables"]) + list(_HRMS_COMMON))
+            for a in _HRMS_ALERTS
         ],
     },
 }

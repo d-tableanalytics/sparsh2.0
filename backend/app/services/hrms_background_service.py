@@ -473,7 +473,10 @@ async def _notify_decision(company_id: str, candidate: dict, decision: str,
                 f"{name}'s background verification was rejected by "
                 f"{approval['decided_by_name']}. "
                 + (approval.get("remarks") or "No offer may be raised."),
-                kind="warning", link="/hrms/background-checks", email=True)
+                kind="warning", link="/hrms/background-checks", email=True,
+                template="hrms_background_rejected",
+                context={"candidate_name": name, "decided_by": approval["decided_by_name"],
+                         "remarks": approval.get("remarks") or "No offer may be raised."})
     except Exception as e:
         print(f"[WARN] HRMS verification notification failed: {e}")
 

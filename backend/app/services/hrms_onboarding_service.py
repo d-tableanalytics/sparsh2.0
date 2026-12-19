@@ -619,7 +619,9 @@ async def update_bg(actor: dict, company_id: str, onb_no: str, payload: dict) ->
             f"Background check flagged: {doc.get('candidate_name')}",
             f"{onb_no} was flagged during background verification. "
             "An Employee ID cannot be issued until this is resolved.",
-            kind="warning", link="/hrms/onboarding", email=True)
+            kind="warning", link="/hrms/onboarding", email=True,
+            template="hrms_bg_check_flagged",
+            context={"candidate_name": doc.get("candidate_name"), "onb_no": onb_no})
 
     return await _refresh(actor, company_id, onb_no)
 
@@ -1284,7 +1286,9 @@ async def generate_employee_id(actor: dict, company_id: str, onb_no: str) -> dic
         company_id, ["HR", "MD"], f"Employee created: {doc.get('candidate_name')}",
         f"{employee_code} has been issued. They now appear in the employee directory and "
         "can be linked to a login account.",
-        kind="success", link="/hrms/employees", email=True)
+        kind="success", link="/hrms/employees", email=True,
+        template="hrms_employee_created",
+        context={"candidate_name": doc.get("candidate_name"), "employee_code": employee_code})
 
     return await _refresh(actor, company_id, onb_no)
 
@@ -1609,7 +1613,10 @@ async def submit_public_onboarding(code: str, payload: dict) -> dict:
     await notify_hrms_role(
         company_id, ["HR"], f"Pre-onboarding submitted: {doc.get('candidate_name')}",
         f"{doc['onb_no']} — their details and {len(stored)} document(s) are ready to verify.",
-        link="/hrms/onboarding", email=True)
+        link="/hrms/onboarding", email=True,
+        template="hrms_preonboarding_submitted",
+        context={"candidate_name": doc.get("candidate_name"), "onb_no": doc["onb_no"],
+                 "document_count": len(stored)})
     if doc.get("created_by"):
         await notify_user(
             doc["created_by"], f"Pre-onboarding submitted: {doc.get('candidate_name')}",

@@ -305,7 +305,9 @@ async def _notify_exec_search_pending(company_id: str, code: str, title: str = N
         f"Executive Search posting {code} needs your approval.",
         (f"{title or 'A posting'} ({code}) uses Executive Search and cannot be published "
          f"until you approve it. Open Job Postings and click Approve Executive Search."),
-        kind="warning", link="/hrms/postings", email=True)
+        kind="warning", link="/hrms/postings", email=True,
+        template="hrms_exec_search_pending",
+        context={"posting_code": code, "posting_title": title or "A posting"})
 
 
 async def publish_posting(actor: dict, company_id: str, code: str) -> dict:
@@ -415,7 +417,9 @@ async def approve_exec_search(actor: dict, company_id: str, code: str,
             f"Search. It is back in Draft - open Job Postings and click Publish.")
     creator = current.get("posted_by")
     if creator:
-        await notify_user(creator, title, body, kind="success", link="/hrms/postings", email=True)
+        await notify_user(creator, title, body, kind="success", link="/hrms/postings", email=True,
+                          template="hrms_exec_search_approved",
+                          context={"posting_code": code, "posting_title": current.get("title") or "The posting"})
     await notify_hrms_role(company_id, ["HR"], title, body, kind="success",
                            link="/hrms/postings", exclude_user_ids=[creator] if creator else None)
     doc = await coll.find_one({"posting_code": code, "company_id": str(company_id)})

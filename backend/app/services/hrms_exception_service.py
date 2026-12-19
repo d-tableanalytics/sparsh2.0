@@ -291,7 +291,15 @@ async def raise_exception(actor: dict, company_id: str, payload: dict) -> dict:
         + (f"Requested CTC: {_money(requested_ctc)} (approved band tops out at "
            f'{_money(req.get("approved_salary_band_max"))}). ' if requested_ctc else "")
         + f"Reason: {reason}",
-        kind="warning", link="/hrms/exceptions", email=True)
+        kind="warning", link="/hrms/exceptions", email=True,
+        template="hrms_exception_raised",
+        context={
+            "exc_no": exc_no, "raised_by": doc["raised_by_name"], "exception_type": exception_type.value,
+            "request_no": request_no, "reason": reason,
+            "scope_part": (f' for {doc.get("candidate_name") or uk}. ' if uk else " (all candidates). "),
+            "ctc_part": (f"Requested CTC: {_money(requested_ctc)} (approved band tops out at "
+                         f'{_money(req.get("approved_salary_band_max"))}). ' if requested_ctc else ""),
+        })
     return _out(doc)
 
 
@@ -404,11 +412,18 @@ async def decide_exception(actor: dict, company_id: str, exc_no: str,
                 f'{updates["approved_by_name"]}.'
                 + (f" The {gate.replace('_', ' ')} gate will now accept it."
                    if gate else ""),
-                kind="success", link="/hrms/exceptions", email=True)
+                kind="success", link="/hrms/exceptions", email=True,
+                template="hrms_exception_approved",
+                context={"exc_no": exc_no, "exception_type": current.get("exception_type"),
+                         "request_no": current.get("request_no"), "approved_by": updates["approved_by_name"],
+                         "gate_part": (f" The {gate.replace('_', ' ')} gate will now accept it." if gate else "")})
         else:
             await notify_user(
                 raiser, f"Exception {exc_no} rejected",
                 f'"{current.get("exception_type")}" on '
                 f'{current.get("request_no")} was refused. Reason: {remarks}',
-                kind="warning", link="/hrms/exceptions", email=True)
+                kind="warning", link="/hrms/exceptions", email=True,
+                template="hrms_exception_rejected",
+                context={"exc_no": exc_no, "exception_type": current.get("exception_type"),
+                         "request_no": current.get("request_no"), "remarks": remarks})
     return await get_exception(company_id, exc_no)

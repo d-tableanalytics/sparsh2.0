@@ -1420,13 +1420,35 @@ async def resend_form_assignment(assignment_id: str, current_user: dict = Depend
             f'<p><a href="{link}" style="display:inline-block;background:#4f46e5;color:#fff;'
             f'padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:700">Open the form</a></p>'
             f'<p style="font-size:12px;color:#6b7280">{link}</p></div>')
+    subject = f"[{title}] Your form link – {period}"
+    # The wording is the TPMS "Form Link Resent" template when one is set (Email Templates ▸
+    # TPMS), the built-in email above otherwise. Switched off → nothing is sent and the admin
+    # is told why; the link itself is left exactly as it was.
+    from app.services.tpms_notify_service import (
+        EVENT_FORM_LINK_RESEND, SIDE_COMPANY, render_tpms_mail,
+    )
+
+    async def _mapping():
+        return {
+            "Recipient_Name": f'{doc.get("respondent_name") or ""}', "Form_Title": f"{title}",
+            "Period": f"{period}", "Form_Link": f"{link}",
+            "Activity": doc.get("activity") or "", "Company_Name": doc.get("company_name") or "",
+        }
+    rendered = await render_tpms_mail(doc.get("activity") or "", EVENT_FORM_LINK_RESEND,
+                                      SIDE_COMPANY, _mapping, subject, html)
+    if rendered is None:
+        raise HTTPException(
+            status_code=409,
+            detail="The \"Form Link Resent\" email is switched off in Email Templates ▸ TPMS, so "
+                   "nothing was sent. Turn it on there to resend this link.")
+    subject, html = rendered
     from app.services.notification_service import send_email_notification
     try:
         # send_email_notification returns False on failure and never raises, so the result
         # must be captured — otherwise a failed resend reports 200 OK and stamps the link
         # as delivered, and the admin has no idea the recipient still has nothing.
         delivered = await send_email_notification(
-            email, f"[{title}] Your form link – {period}", html,
+            email, subject, html,
             user_id=doc.get("respondent_id"), slug=f"tpms_form_{doc.get('form_type')}_resend")
         if not delivered:
             await mark_email_result(doc["_id"], EMAIL_FAILED, "Delivery failed")

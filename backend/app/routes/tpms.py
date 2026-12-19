@@ -378,7 +378,9 @@ async def list_mail_templates(
     query = {}
     if activity:
         query["activity"] = activity
-    docs = await get_collection(COLL_MAIL_TEMPLATES).find(query).to_list(500)
+    # The template screen reads every row at once to show what each email does, so the cap must
+    # sit far above (activities × events × sides) — a silent cut would show wrong On/Off states.
+    docs = await get_collection(COLL_MAIL_TEMPLATES).find(query).to_list(5000)
     docs.sort(key=lambda d: (d.get("activity") or "", d.get("event") or "", d.get("side") or ""))
     return {"templates": [_serialize(d) for d in docs]}
 
@@ -393,6 +395,15 @@ async def upsert_mail_template(payload: dict, current_user: dict = Depends(get_c
     event = str(payload.get("event") or "").strip().lower()
     if not (activity and side in {"staff", "company"} and event):
         raise HTTPException(status_code=400, detail="activity, side (staff|company) and event are required")
+    # A NEW email-only event sent from one side (the escalations, the reschedule decision, …)
+    # must be saved on that side, or the row would be stored and never read. Applied only to
+    # those: rows of the older events keep saving exactly as before, whatever side they carry.
+    from app.services.tpms_notify_service import EMAIL_ONLY_EVENTS, mail_catalogue
+    entry = next((e for e in mail_catalogue() if e["event"] == event), None)
+    if entry and event in EMAIL_ONLY_EVENTS and side not in entry["sides"]:
+        raise HTTPException(
+            status_code=400,
+            detail=f"The '{entry['label']}' email is sent from the {' / '.join(entry['sides'])} side only.")
     doc = {
         "activity": activity, "side": side, "event": event,
         "subject": str(payload.get("subject") or ""),
@@ -403,6 +414,17 @@ async def upsert_mail_template(payload: dict, current_user: dict = Depends(get_c
     await get_collection(COLL_MAIL_TEMPLATES).update_one(
         {"activity": activity, "side": side, "event": event}, {"$set": doc}, upsert=True)
     return {"ok": True}
+
+
+@router.get("/mail-catalogue")
+async def mail_template_catalogue(current_user: dict = Depends(get_current_user)):
+    """Every TPMS email: what triggers it, who gets it, the placeholders it offers, and its
+    built-in wording (so the editor can open pre-filled with exactly what is sent today).
+    Read-only — describes the sending code, never changes it. Admin only."""
+    if (current_user.get("role") or "").lower() not in STAFF_ROLES:
+        raise HTTPException(status_code=403, detail="Admin only")
+    from app.services.tpms_notify_service import mail_catalogue
+    return {"events": mail_catalogue()}
 
 
 # ═════════════════════════════════════════════════════════════
@@ -492,6 +514,11 @@ async def upsert_whatsapp_template(payload: dict, current_user: dict = Depends(g
     if not (activity and side in {"staff", "company"} and event and meta_name):
         raise HTTPException(status_code=400,
                             detail="activity, side (staff|company), event and meta_template_name are required")
+    from app.services.tpms_notify_service import EMAIL_ONLY_EVENTS
+    if event in EMAIL_ONLY_EVENTS:
+        # Nothing sends these over WhatsApp, so a wiring row would be saved and never fire.
+        raise HTTPException(status_code=400,
+                            detail=f"'{event}' is an email-only notification and cannot be sent on WhatsApp.")
 
     def _field_list(key):
         raw = payload.get(key) or []

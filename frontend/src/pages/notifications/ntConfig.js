@@ -6,7 +6,7 @@
    ───────────────────────────────────────────────────────────── */
 import {
   ListChecks, Repeat, CalendarDays, PlayCircle, Hourglass, ListTodo, UserCog,
-  LayoutGrid, Award, Briefcase, Mail, MessageCircle, MessagesSquare,
+  LayoutGrid, Award, Briefcase, Mail, MessageCircle, MessagesSquare, BellRing,
 } from 'lucide-react';
 
 export const inputCls =
@@ -30,7 +30,7 @@ export const TONE = {
 /* The order modules appear in, everywhere. */
 export const MODULE_ORDER = [
   'delegation', 'checklist', 'event', 'session', 'upcoming', 'todo', 'system',
-  'tpms', 'leadership', 'hrms', 'idf',
+  'tpms', 'leadership', 'hrms', 'hrms_alerts', 'idf',
 ];
 
 export const MODULE_ICON = {
@@ -44,6 +44,7 @@ export const MODULE_ICON = {
   tpms: LayoutGrid,
   leadership: Award,
   hrms: Briefcase,
+  hrms_alerts: BellRing,
   idf: MessagesSquare,
 };
 
@@ -64,7 +65,25 @@ export const TPMS_EVENTS = [
     description: 'A review form is submitted. The summary goes to the HOD / MD.' },
   { slug: 'form_scorecard', label: 'Employee Scorecard', group: 'After a review form',
     description: 'A review form is submitted. The scorecard goes to the employee.' },
-].map((t) => ({ ...t, channels: ['email', 'whatsapp'] }));
+].map((t) => ({ ...t, channels: ['email', 'whatsapp'] })).concat([
+  // Formerly written in code. Email only — none of them has ever sent WhatsApp.
+  { slug: 'escalation_pending', label: 'Escalation – Pending (Day 1)', group: 'Escalations',
+    description: '1 day after the scheduled date, when the activity is still not marked complete.' },
+  { slug: 'escalation_critical', label: 'Escalation – Critical (Day 2)', group: 'Escalations',
+    description: '2 days after the scheduled date, when the activity is still not complete. Goes to the MD.' },
+  { slug: 'escalation_lapsed', label: 'Escalation – Lapsed (Day 3)', group: 'Escalations',
+    description: '3 days after the scheduled date. The activity is marked Lapsed.' },
+  { slug: 'learner_done', label: 'Marked Done – Awaiting Confirmation', group: 'Requests & follow-ups',
+    description: 'A doer marks the activity done. Goes to the Sparsh team to confirm it.' },
+  { slug: 'reschedule_request', label: 'Reschedule Requested', group: 'Requests & follow-ups',
+    description: 'A doer asks to move the activity. Goes to the Sparsh team to approve or reject.' },
+  { slug: 'reschedule_approved', label: 'Reschedule Approved', group: 'Requests & follow-ups',
+    description: 'A reschedule request is approved. Goes to the doers.' },
+  { slug: 'reschedule_rejected', label: 'Reschedule Rejected', group: 'Requests & follow-ups',
+    description: 'A reschedule request is rejected. Goes to the doers.' },
+  { slug: 'form_link_resend', label: 'Form Link Resent', group: 'Requests & follow-ups',
+    description: 'An admin presses Resend on a form link. Goes to that person.' },
+].map((t) => ({ ...t, channels: ['email'] })));
 
 /* Modules whose templates live in their own stores and are managed by their own, existing
    screens — embedded in Notification Templates rather than rebuilt, so nothing about how they
@@ -119,6 +138,11 @@ const SAMPLE = {
   meeting_url: 'https://meet.google.com/abc-defg-hij', batch_name: 'Batch A', quarter: 'Q3',
   email: 'priya@example.com', password: 'Temp@1234', login_url: 'https://sparsh.app/login',
   new_role: 'Manager', role: 'Manager', company_name: 'Acme Industries',
+  // HRMS Alerts (preview samples; anything else falls back to a readable label)
+  request_no: 'REQ-0042', designation: 'Sales Manager', vacancy: '2',
+  candidate_name: 'Rahul Verma', employee_name: 'Asha Rao', employee_code: 'EMP-1201',
+  scr_no: 'SCR-0007', sep_no: 'SEP-0003', prb_no: 'PRB-0004', offer_no: 'OFR-0011',
+  remarks: 'Budget frozen this quarter', message: 'The standard message for this alert.',
   // Inter-Departmental Feedback
   cycle_month: 'November 2026', department: 'HR', score: '72%', band: 'Amber',
   form_links: '<ul><li><b>HR</b> (from Sales) — <a href="#">Open feedback form</a></li></ul>',
@@ -143,6 +167,36 @@ export const bareSlug = (slug) => String(slug || '').replace(/_(email|whatsapp)$
 
 const pad = (n) => String(n).padStart(2, '0');
 export const to12h = (h, m) => `${((h + 11) % 12) + 1}:${pad(m)} ${h < 12 ? 'AM' : 'PM'}`;
+
+/* ── Search (used by TemplateSearch and the TPMS screen) ── */
+const norm = (v) => String(v || '').toLowerCase();
+
+/** Every word of the query must appear somewhere in the text ("esc crit" finds "Escalation – Critical"). */
+export const matchesQuery = (text, query) => {
+  const words = norm(query).split(/\s+/).filter(Boolean);
+  if (!words.length) return false;
+  const hay = norm(text);
+  return words.every((w) => hay.includes(w));
+};
+
+/**
+ * Every trigger, across `modules`, that matches `query` on `channel` — by the event's name, what
+ * triggers it, its group, the module, its technical slug, or `subjectFor(module, trigger)` (the
+ * subject / Meta template it uses now, so the words of the message itself are searchable too).
+ */
+export const searchTriggers = ({ modules, channel, query, subjectFor }) => {
+  if (!norm(query).trim()) return [];
+  const out = [];
+  modules.forEach((m) => {
+    (m.triggers || [])
+      .filter((t) => (t.channels || ['email', 'whatsapp']).includes(channel))
+      .forEach((t) => {
+        const text = [m.label, m.key, t.label, t.description, t.slug, t.group, subjectFor?.(m, t)].join(' • ');
+        if (matchesQuery(text, query)) out.push({ module: m, trigger: t });
+      });
+  });
+  return out;
+};
 
 /** Triggers in their registry order, bucketed by `group` (one unnamed bucket when ungrouped). */
 export const groupTriggers = (triggers = []) => {

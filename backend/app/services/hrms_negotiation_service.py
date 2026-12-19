@@ -388,6 +388,10 @@ async def record_round(actor: dict, company_id: str, payload: dict) -> dict:
             f"proposes {_money(proposed)} against an approved band of "
             f"{_money(band_min)} to {_money(band_max)}. An offer at this figure will need "
             f"the budget re-approved or an approved Offer Outside Budget exception.",
-            kind="warning", link="/hrms/negotiations", email=True)
+            kind="warning", link="/hrms/negotiations", email=True,
+            template="hrms_negotiation_outside_band",
+            context={"verdict": verdict, "candidate_name": candidate.get("candidate_name"),
+                     "round": round_no, "designation": req.get("designation_name") or req.get("request_no"),
+                     "proposed": _money(proposed), "band_min": _money(band_min), "band_max": _money(band_max)})
 
     return _out(doc)

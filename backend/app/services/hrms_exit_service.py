@@ -1065,7 +1065,10 @@ async def _notify_exit(company_id: str, case: dict, event: str, **extra) -> None
                 company_id, ["HR"], f"Exit initiated: {name}",
                 f"{sep_no} ({case.get('exit_type')}). Notice calculated to "
                 f"{case.get('calculated_lwd')}. Start the retention conversation and "
-                f"record the decision.", link=link, email=True)
+                f"record the decision.", link=link, email=True,
+                template="hrms_exit_initiated",
+                context={"employee_name": name, "sep_no": sep_no, "exit_type": case.get("exit_type"),
+                         "last_working_day": case.get("calculated_lwd")})
         elif event == "decided":
             if manager_id:
                 await notify_user(
@@ -1077,12 +1080,16 @@ async def _notify_exit(company_id: str, case: dict, event: str, **extra) -> None
                 company_id, ["HR", "admin"], f"Early release needs approval: {name}",
                 f"{sep_no} proposes leaving before the notice period ends. "
                 f"It cannot complete until somebody approves the waiver.",
-                link=link, email=True)
+                link=link, email=True,
+                template="hrms_exit_early_release",
+                context={"employee_name": name, "sep_no": sep_no})
         elif event == "lwd_reached":
             await notify_hrms_role(
                 company_id, ["HR"], f"Last working day reached: {name}",
                 f"{sep_no}: access has been revoked and the full & final settlement is "
-                f"open for input.", link=link, email=True)
+                f"open for input.", link=link, email=True,
+                template="hrms_exit_lwd_reached",
+                context={"employee_name": name, "sep_no": sep_no})
         elif event == "closed":
             await notify_hrms_role(
                 company_id, ["HR"], f"Exit closed: {name}",

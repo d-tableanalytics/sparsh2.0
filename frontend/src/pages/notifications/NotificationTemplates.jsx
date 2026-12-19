@@ -21,7 +21,7 @@ import {
   canOpenNotificationTemplates, canSeeGeneralModule, isNotifyAdmin,
 } from '../../utils/notifyTemplateAccess';
 import {
-  CHANNEL_META, EXTERNAL_MODULES, MODULE_ICON, MODULE_ORDER, errMsg, to12h, triggerState,
+  CHANNEL_META, EXTERNAL_MODULES, MODULE_ICON, MODULE_ORDER, errMsg, searchTriggers, to12h, triggerState,
 } from './ntConfig';
 import { ConfirmDialog, Notice, Pill } from './NtUi';
 import { PreviewModal } from './MessagePreview';
@@ -30,6 +30,7 @@ import TemplateEditor from './TemplateEditor';
 import MetaLibrary from './MetaLibrary';
 import ReminderScheduleCard from './ReminderScheduleCard';
 import TestSendModal from './TestSendModal';
+import { SearchBox, SearchResults } from './TemplateSearch';
 
 /* ─────────────────────────────────────────────────────────────
    Notification Templates — every Email and WhatsApp template in the application, in one module.
@@ -191,6 +192,54 @@ const NotificationTemplates = ({ view: requestedView = 'email' }) => {
     locked: !!lockedCompany,
   }), [rowMap, approvedNames, lockedCompany]);
 
+  // ── Search (?q=) — across every module this user manages, on the current channel. ──
+  const query = params.get('q') || '';
+  // ?focus=<slug> — the row a search result opened, scrolled to and marked for a moment.
+  const focus = params.get('focus') || '';
+
+  const subjectFor = useCallback((module, trigger) => {
+    if (module.external) return '';
+    const row = rowMap.get(`${trigger.slug}_${view}`);
+    if (view === 'whatsapp') return row?.meta_template_name || '';
+    return row?.subject || trigger.builtin_template?.email?.subject || '';
+  }, [rowMap, view]);
+
+  const results = useMemo(
+    () => searchTriggers({ modules: viewModules, channel: view, query, subjectFor }),
+    [viewModules, view, query, subjectFor]);
+
+  const setQuery = (value) => {
+    const next = new URLSearchParams(params);
+    if (value) next.set('q', value); else next.delete('q');
+    next.delete('focus');
+    setParams(next, { replace: true });
+  };
+
+  const openResult = (module, trigger) => {
+    const next = new URLSearchParams(params);
+    next.delete('q');
+    next.set('module', module.key);
+    next.set('focus', trigger.slug);
+    setParams(next, { replace: true });
+  };
+
+  // Bring the opened row into view, then drop the marker so it does not linger in the address.
+  // TPMS scrolls its own rows (it receives the event as `focusEvent`).
+  useEffect(() => {
+    if (!focus || query) return undefined;
+    const scroll = setTimeout(() => {
+      document.getElementById(`nt-trigger-${focus}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 150);
+    const clear = setTimeout(() => {
+      setParams((prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete('focus');
+        return next;
+      }, { replace: true });
+    }, 3500);
+    return () => { clearTimeout(scroll); clearTimeout(clear); };
+  }, [focus, query, setParams]);
+
   const scheduleText = useCallback((t) => {
     if (t.schedule !== 'daily_sweep') return '';
     return schedule
@@ -203,6 +252,9 @@ const NotificationTemplates = ({ view: requestedView = 'email' }) => {
   const selectModule = (key) => {
     const next = new URLSearchParams(params);
     next.set('module', key);
+    // Picking a module leaves search: the module's own list is what was asked for.
+    next.delete('q');
+    next.delete('focus');
     setParams(next, { replace: true });
   };
 
@@ -249,9 +301,25 @@ const NotificationTemplates = ({ view: requestedView = 'email' }) => {
   const applyToggle = async () => {
     if (!toggleTarget) return;
     setToggling(true);
-    const turnOn = toggleTarget.row.is_active === false;
+    const turnOn = toggleTarget.row?.is_active === false;
     try {
-      await setNotifyTemplateStatus(toggleTarget.row._id, turnOn);
+      let id = toggleTarget.row?._id;
+      if (!id) {
+        // Nothing saved yet — the trigger is sending its built-in message. Save that exact
+        // wording as its template first, so switching it back on later sends the same message.
+        const { trigger: t, channel: ch } = toggleTarget;
+        const builtin = t.builtin_template?.[ch] || {};
+        const res = await upsertNotifyTemplate({
+          trigger: t.slug, channel: ch, name: t.label,
+          ...(ch === 'email' ? { subject: builtin.subject || '' } : {}),
+          body: builtin.body || '',
+          scope: viewingCompany ? 'company' : 'staff',
+          company_id: viewingCompany || undefined,
+        });
+        id = res?.data?._id;
+        if (!id) throw new Error('The template could not be created.');
+      }
+      await setNotifyTemplateStatus(id, turnOn);
       flash(`"${toggleTarget.trigger.label}" ${CHANNEL_META[toggleTarget.channel].label} is ${turnOn ? 'on' : 'off'}.`);
       setToggleTarget(null);
       await loadRows();
@@ -284,6 +352,11 @@ const NotificationTemplates = ({ view: requestedView = 'email' }) => {
   let content;
   if (loading) {
     content = <p className="px-5 py-16 text-center text-[13px] font-bold text-[var(--text-muted)]">Loading templates…</p>;
+  } else if (query.trim()) {
+    content = (
+      <SearchResults results={results} query={query} channel={view} stateFor={stateFor}
+        subjectFor={subjectFor} onOpen={openResult} onClear={() => setQuery('')} />
+    );
   } else if (!current) {
     content = (
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--bg-card)] px-5 py-14 text-center space-y-1">
@@ -295,7 +368,8 @@ const NotificationTemplates = ({ view: requestedView = 'email' }) => {
     );
   } else if (current.key === 'tpms') {
     content = (
-      <MailTemplateAdmin key={view} embedded channel={view === 'whatsapp' ? 'whatsapp' : 'mail'} />
+      <MailTemplateAdmin key={view} embedded channel={view === 'whatsapp' ? 'whatsapp' : 'mail'}
+        focusEvent={focus} />
     );
   } else if (current.key === 'leadership') {
     content = <LeadershipWhatsApp embedded />;
@@ -305,7 +379,7 @@ const NotificationTemplates = ({ view: requestedView = 'email' }) => {
     content = (
       <div className="space-y-5">
         <TriggerList module={current} channel={view} stateFor={stateFor} scheduleText={scheduleText}
-          canEdit={canEdit} canToggle={!!access.can_toggle}
+          canEdit={canEdit} canToggle={!!access.can_toggle} focusSlug={focus}
           onEdit={(t, ch) => openEditor(current, t, ch)}
           onPreview={(t, ch, row) => setPreview({
             title: t.label, subtitle: `${current.label} · ${CHANNEL_META[ch].label}`, channel: ch, row,
@@ -338,8 +412,12 @@ const NotificationTemplates = ({ view: requestedView = 'email' }) => {
         </Notice>
       )}
 
-      {/* Module picker */}
+      {/* Search + module picker */}
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--bg-card)] shadow-sm p-3 space-y-2.5">
+        {!loading && viewModules.length > 0 && (
+          <SearchBox value={query} onChange={setQuery}
+            placeholder={`Search every ${view === 'whatsapp' ? 'WhatsApp message' : 'email'} — e.g. escalation, overdue, task created, TPMS`} />
+        )}
         <div className="flex flex-wrap items-center justify-between gap-2 px-1">
           <p className="text-[10.5px] font-black uppercase tracking-widest text-[var(--text-muted)]">Module</p>
           {/* Every company sends the same message, so there is nothing to scope. The only
@@ -380,10 +458,10 @@ const NotificationTemplates = ({ view: requestedView = 'email' }) => {
         )}
         {toggleTarget && (
           <ConfirmDialog key="toggle" busy={toggling}
-            tone={toggleTarget.row.is_active === false ? 'green' : 'orange'}
-            title={toggleTarget.row.is_active === false ? 'Turn this message on?' : 'Turn this message off?'}
-            confirmLabel={toggleTarget.row.is_active === false ? 'Turn on' : 'Turn off'}
-            body={toggleTarget.row.is_active === false
+            tone={toggleTarget.row?.is_active === false ? 'green' : 'orange'}
+            title={toggleTarget.row?.is_active === false ? 'Turn this message on?' : 'Turn this message off?'}
+            confirmLabel={toggleTarget.row?.is_active === false ? 'Turn on' : 'Turn off'}
+            body={toggleTarget.row?.is_active === false
               ? <><b>{toggleTarget.trigger.label}</b> will start sending this {CHANNEL_META[toggleTarget.channel].label} message again.</>
               : <><b>{toggleTarget.trigger.label}</b> will stop sending this {CHANNEL_META[toggleTarget.channel].label} message. Everything else keeps working — only the message is stopped.</>}
             onCancel={() => setToggleTarget(null)} onConfirm={applyToggle} />

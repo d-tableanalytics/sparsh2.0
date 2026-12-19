@@ -34,6 +34,19 @@ class Settings(BaseSettings):
     SMTP_FAILURE_COOLDOWN_SECONDS: int = 900  # how long the breaker stays open
     SMTP_IDLE_TIMEOUT_SECONDS: int = 60     # close (and re-probe) a connection idle this long
 
+    # ── Outbound delivery guard (app/services/delivery_guard.py) ──
+    # Production leaves all four unset: the defaults below are exactly today's behaviour.
+    # A development machine sets MAIL_DELIVERY_MODE=log_only, WHATSAPP_DELIVERY_MODE=log_only
+    # and RUN_SCHEDULERS=false so that nothing it does can reach a real inbox or phone.
+    #   MAIL_DELIVERY_MODE      live | log_only | redirect
+    #   MAIL_REDIRECT_TO        the one inbox every mail goes to in `redirect` mode
+    #   WHATSAPP_DELIVERY_MODE  live | log_only
+    #   RUN_SCHEDULERS          false = do not start the background reminder/escalation loop
+    MAIL_DELIVERY_MODE: str = "live"
+    MAIL_REDIRECT_TO: Optional[str] = None
+    WHATSAPP_DELIVERY_MODE: str = "live"
+    RUN_SCHEDULERS: bool = True
+
     # Maytapi (deprecated — replaced by Meta WhatsApp Cloud API below)
     MAYTAPI_PRODUCT_ID: Optional[str] = None
     MAYTAPI_PHONE_ID: Optional[str] = None

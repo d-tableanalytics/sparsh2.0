@@ -719,7 +719,10 @@ async def create_requisition(actor: dict, company_id: str, payload: dict) -> dic
         f"Hiring requisition {request_no} needs review",
         f"{actor_name} raised a requisition for {clean.get('designation_name')} "
         f"({clean.get('vacancy', 1)} vacancy). It is waiting for your review.",
-        link=link, email=True)
+        link=link, email=True,
+        template="hrms_req_needs_review",
+        context={"request_no": request_no, "raised_by": actor_name,
+                 "designation": clean.get("designation_name"), "vacancy": clean.get("vacancy", 1)})
 
     # Separation of duties means only an HR user can clear stage 1 -- MD deliberately cannot
     # (see PHASE_3_REPORT 3). If the company has designated no HR user, the requisition would
@@ -733,7 +736,10 @@ async def create_requisition(actor: dict, company_id: str, payload: dict) -> dic
             (f"{actor_name} raised a requisition for {clean.get('designation_name')}, but this "
              f"company has no user with the HR role, so it cannot be reviewed. Assign the HR "
              f"governance role to someone to unblock it."),
-            kind="warning", link=link, email=True)
+            kind="warning", link=link, email=True,
+            template="hrms_req_no_hr_reviewer",
+            context={"request_no": request_no, "raised_by": actor_name,
+                     "designation": clean.get("designation_name")})
         await notify_user(
             actor_id, f"Requisition {request_no} raised - but no HR reviewer exists",
             ("Your requisition was created, but this company has no HR user to review it. "
@@ -1256,7 +1262,11 @@ async def act_on_requisition(actor: dict, company_id: str, request_no: str,
             f"The escalation chain for {current.get('designation_name') or 'this role'} is "
             f"complete; the position scorecard is the next gate. "
             f"{_sanction_sentence(current.get('sanction_snapshot') or {})}",
-            kind="warning", link=f"/hrms/requisitions/{request_no}", email=True)
+            kind="warning", link=f"/hrms/requisitions/{request_no}", email=True,
+            template="hrms_req_escalation_cleared",
+            context={"request_no": request_no,
+                     "designation": current.get("designation_name") or "this role",
+                     "sanction_sentence": _sanction_sentence(current.get("sanction_snapshot") or {})})
 
     # The budget (or the escalation after it) is done. If the scorecard was already signed
     # off, nothing is left to wait for: approve it now and send it on to job posting.
@@ -1432,7 +1442,12 @@ async def _notify_escalation(current, request_no, chain, level, company_id, snap
             (f"{current.get('designation_name') or 'A role'} exceeds the sanctioned "
              f"strength. {_sanction_sentence(snapshot)} You are level {rung.get('level')} "
              f"of {len(chain)} in the approval chain; MD approval is still required after."),
-            kind="warning", link=link, email=True)
+            kind="warning", link=link, email=True,
+            template="hrms_req_escalation_approval",
+            context={"request_no": request_no,
+                     "designation": current.get("designation_name") or "A role",
+                     "sanction_sentence": _sanction_sentence(snapshot),
+                     "level": rung.get("level"), "levels": len(chain)})
     except Exception as e:
         print(f"[WARN] HRMS escalation notification failed ({request_no}): {e}")
 
@@ -1459,7 +1474,9 @@ async def _notify_transition(action, current, request_no, actor_name, remarks, c
             await notify_user(
                 creator, f"Requisition {request_no} rejected at escalation",
                 f"Your requisition for {designation} was rejected during escalation "
-                f"review. Reason: {remarks}", kind="warning", link=link, email=True)
+                f"review. Reason: {remarks}", kind="warning", link=link, email=True,
+                template="hrms_req_escalation_rejected",
+                context={"request_no": request_no, "designation": designation, "remarks": remarks})
         await notify_hrms_role(
             company_id, ["HR"], f"Requisition {request_no} rejected at escalation",
             f"{actor_name} rejected {designation} during the over-sanction review.",
@@ -1482,7 +1499,9 @@ async def _notify_transition(action, current, request_no, actor_name, remarks, c
         if creator:
             await notify_user(creator, f"Requisition {request_no} approved",
                               f"The scorecard for {designation} is approved - sourcing is "
-                              f"now enabled.", kind="success", link=link, email=True)
+                              f"now enabled.", kind="success", link=link, email=True,
+                              template="hrms_req_approved",
+                              context={"request_no": request_no, "designation": designation})
         await notify_hrms_role(
             company_id, ["HR"], f"Requisition {request_no} approved",
             f"{designation} is approved and ready to source.", kind="success", link=link)
@@ -1493,7 +1512,10 @@ async def _notify_transition(action, current, request_no, actor_name, remarks, c
         if creator:
             await notify_user(creator, f"Requisition {request_no} rejected",
                               f"Your requisition for {designation} was rejected at {stage}. "
-                              f"Reason: {remarks}", kind="warning", link=link, email=True)
+                              f"Reason: {remarks}", kind="warning", link=link, email=True,
+                              template="hrms_req_rejected",
+                              context={"request_no": request_no, "designation": designation,
+                                       "stage": stage, "remarks": remarks})
 
 
 async def close_requisition(actor: dict, company_id: str, request_no: str,

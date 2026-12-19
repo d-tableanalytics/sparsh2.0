@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   RefreshCw, Mail, Plus, Pencil, X, ShieldAlert, CheckCircle2, AlertTriangle, Filter,
-  MessageCircle, BadgeCheck, Eye, Info, Trash2,
+  MessageCircle, BadgeCheck, Eye, Info, Trash2, ListChecks,
 } from 'lucide-react';
 import {
   DashboardHero, HeroButton, HeaderSelect, FilterSelect, Section, Th, Td, TableShell, usePaged, Pager,
@@ -10,13 +10,15 @@ import {
 import TemplateComposer from '../../../../components/whatsapp/TemplateComposer';
 import { EDITABLE_STATUSES, STATUS_TONE } from '../../../../components/whatsapp/constants';
 import {
-  getMailTemplates, upsertMailTemplate, getActivities,
+  getMailTemplates, upsertMailTemplate, getActivities, getMailCatalogue,
   getWhatsappTemplates, upsertWhatsappTemplate, getWhatsappVariables, setTemplateStatus,
   checkMetaTemplate, deleteMetaTemplate, getApprovedMetaTemplates, getMetaTemplates,
   saveMetaTemplate, submitMetaTemplate, syncMetaTemplates, testMetaTemplate,
 } from '../../../../services/tpmsApi';
 import { useAuth } from '../../../../context/AuthContext';
 import { isTpmsAdmin } from '../../access';
+import { SearchBox } from '../../../../pages/notifications/TemplateSearch';
+import { matchesQuery } from '../../../../pages/notifications/ntConfig';
 
 /* ─────────────────────────────────────────────────────────────
    Admin Panel ▸ Notification Template Management (M12 + H1b).
@@ -42,7 +44,19 @@ import { isTpmsAdmin } from '../../access';
 const MotionDiv = motion.div;
 
 const SIDE_OPTIONS = ['staff', 'company'];
+// Fallback only, used until the catalogue (GET /tpms/mail-catalogue) has loaded. These are the
+// events WhatsApp can also use; the email-only ones come from the catalogue.
 const EVENT_OPTIONS = ['schedule', 'reminder', 'reschedule', 'cancel', 'completed', 'form_summary', 'form_scorecard'];
+
+/** The catalogue entry for an event, or null. */
+const entryFor = (catalogue, event) => (catalogue || []).find((e) => e.event === event) || null;
+
+/** How a side reads on screen. Escalations send ONE email to everyone on the list, so their
+ *  single template is labelled for what it is rather than as "staff". */
+const sideLabel = (entry, side) => {
+  if (entry?.recipients_note) return 'All recipients';
+  return side === 'company' ? 'Client company' : 'Sparsh team';
+};
 
 // Variables available to the two post-submission form emails (event = form_summary / form_scorecard).
 const FORM_SUMMARY_VARS = ['Recipient_Name', 'HOD_Name', 'Company_Name', 'Month', 'Form_Type', 'Submitted_On', 'Total_Ratings', 'Response_Table'];
@@ -237,9 +251,10 @@ const ConfirmStatusModal = ({ target, channelLabel, busy, onCancel, onConfirm })
         </div>
         <div className="px-5 py-4 space-y-3">
           <div className="rounded-lg bg-[var(--input-bg)] border border-[var(--border)] px-3.5 py-2.5 text-[12.5px]">
-            <div className="font-bold">{target.activity || '*'}</div>
+            <div className="font-bold">{target.label || target.event || '—'}</div>
             <div className="text-[var(--text-muted)] mt-0.5">
-              {channelLabel} · {target.side || '—'} · {target.event || '—'}
+              {channelLabel} · {target.activity === '*' || !target.activity ? 'All activities' : target.activity}
+              {' · '}{target.sideText || target.side || '—'}
             </div>
           </div>
           <p className="text-[13px] text-[var(--text-main)] leading-relaxed">
@@ -247,6 +262,13 @@ const ConfirmStatusModal = ({ target, channelLabel, busy, onCancel, onConfirm })
               ? `This ${channelLabel} notification will stop being sent. Everything else keeps working exactly as now — activities still schedule, complete and escalate, scores still calculate. Only the message is suppressed.`
               : `This ${channelLabel} notification will start being sent again to its usual recipients.`}
           </p>
+          {turningOff && target.warn && (
+            <div className="flex items-start gap-2 rounded-lg border px-3 py-2.5 text-[12.5px] leading-relaxed"
+              style={{ background: 'var(--accent-orange-bg)', borderColor: 'var(--accent-orange-border)' }}>
+              <AlertTriangle size={14} className="mt-0.5 shrink-0" style={{ color: 'var(--accent-orange)' }} />
+              <span>{target.warn}</span>
+            </div>
+          )}
         </div>
         <div className="px-5 py-3 border-t border-[var(--border)] flex items-center justify-end gap-2">
           <button type="button" onClick={onCancel} disabled={busy}
@@ -277,19 +299,33 @@ const Field = ({ label, children, required }) => (
   </label>
 );
 
-const Select = ({ value, onChange, options }) => (
-  <select value={value} onChange={(e) => onChange(e.target.value)} className={`${inputCls} cursor-pointer`}>
-    {options.map((o) => <option key={o} value={o}>{o}</option>)}
+/** `options` are plain strings, or { value, label } when the stored value and the words shown differ. */
+const Select = ({ value, onChange, options, disabled }) => (
+  <select value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled}
+    className={`${inputCls} cursor-pointer disabled:opacity-70 disabled:cursor-not-allowed`}>
+    {options.map((o) => {
+      const v = typeof o === 'string' ? o : o.value;
+      return <option key={v} value={v}>{typeof o === 'string' ? o : o.label}</option>;
+    })}
   </select>
 );
 
+/** The built-in wording for an email, when the form has none of its own. A row whose body is
+ *  empty sends the built-in email, so opening it shows exactly that, ready to edit. */
+const withDefaults = (form, entry, channel) => {
+  if (channel !== 'mail' || !entry || (form.body_html || '').trim()) return form;
+  return { ...form, subject: entry.default_subject || form.subject, body_html: entry.default_body || '' };
+};
+
 /** Seed the form from a template row (edit) or a blank (add). `preset` pre-selects fields on
  *  an add — Notification Templates opens this with the event already chosen. */
-const seedForm = (editing, preset) => (editing
+const seedForm = (editing, preset, catalogue, channel) => withDefaults(editing
   ? {
     activity: editing.activity || '*',
     side: SIDE_OPTIONS.includes(editing.side) ? editing.side : 'staff',
-    event: EVENT_OPTIONS.includes(editing.event) ? editing.event : 'schedule',
+    // Kept as stored: an email-only event (escalation_*, …) must not be silently turned into
+    // "schedule" when the row is opened for editing.
+    event: editing.event || 'schedule',
     subject: editing.subject || '',
     body_html: editing.body_html || '',
     meta_template_name: editing.meta_template_name || editing.name || '',
@@ -303,7 +339,8 @@ const seedForm = (editing, preset) => (editing
       : [],
     active: editing.active !== false,
   }
-  : { ...EMPTY_FORM, ...(preset || {}) });
+  : { ...EMPTY_FORM, ...(preset || {}) },
+entryFor(catalogue, editing?.event || preset?.event || EMPTY_FORM.event), channel);
 
 /**
  * Add / Edit modal — reused for both create and update flows (both upsert).
@@ -311,13 +348,40 @@ const seedForm = (editing, preset) => (editing
  * props on mount — no effect-driven syncing needed.
  */
 const TemplateModal = ({ editing, preset, activityOptions, channel = 'mail', variableFields = [],
-  approvedTemplates = [], onClose, onSubmit }) => {
-  const [form, setForm] = useState(() => seedForm(editing, preset));
+  approvedTemplates = [], catalogue = [], onClose, onSubmit }) => {
+  const [form, setForm] = useState(() => seedForm(editing, preset, catalogue, channel));
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
 
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
   const isWa = channel === 'whatsapp';
+  const entry = entryFor(catalogue, form.event);
+
+  // Events this channel can use. Email lists every TPMS email; WhatsApp only those its sending
+  // code can deliver (the formerly-hardcoded emails are email-only). An event already stored on
+  // a row stays selectable even if the list does not know it.
+  const baseEventOptions = catalogue.length
+    ? catalogue.filter((e) => !isWa || e.whatsapp).map((e) => ({ value: e.event, label: e.label }))
+    : EVENT_OPTIONS.map((e) => ({ value: e, label: e }));
+  const eventOptions = baseEventOptions.some((o) => o.value === form.event)
+    ? baseEventOptions : [...baseEventOptions, { value: form.event, label: form.event }];
+  // A row saved earlier on a side the list does not offer keeps showing (and saving) that side,
+  // rather than the dropdown silently displaying a different one.
+  const allowedSides = entry?.sides?.length ? entry.sides : SIDE_OPTIONS;
+  const sideOptions = (allowedSides.includes(form.side) ? allowedSides : [...allowedSides, form.side])
+    .map((s) => ({ value: s, label: entry?.recipients_note && allowedSides.includes(s) ? 'All recipients' : s }));
+
+  /** Changing the event on a NEW template: keep the side valid for it, and swap in its
+   *  built-in wording unless the admin has already written their own. */
+  const changeEvent = (event) => setForm((f) => {
+    const next = entryFor(catalogue, event);
+    const prev = entryFor(catalogue, f.event);
+    const untouched = !(f.body_html || '').trim() || (prev && f.body_html === prev.default_body);
+    const side = next?.sides?.length && !next.sides.includes(f.side) ? next.sides[0] : f.side;
+    const base = { ...f, event, side };
+    if (isWa || editing || !untouched || !next) return base;
+    return { ...base, subject: next.default_subject, body_html: next.default_body };
+  });
 
   // The approved template this notification points at, and the parameter slots it declares.
   // Rows saved before the library existed may name a template approved directly in WhatsApp
@@ -344,7 +408,10 @@ const TemplateModal = ({ editing, preset, activityOptions, channel = 'mail', var
   const setSlot = (key, i, value) => set(key, Object.assign([...(form[key] || [])], { [i]: value }));
   // The two post-submission form emails expose their own variable set (Response_Table, etc.).
   const isForm = form.event === 'form_summary' || form.event === 'form_scorecard';
-  const paletteVars = form.event === 'form_summary' ? FORM_SUMMARY_VARS
+  const isLifecycle = !entry || entry.group === 'Activity lifecycle';
+  // Each email offers exactly the placeholders its sending code fills (from the catalogue).
+  const paletteVars = entry?.variables?.length ? entry.variables
+    : form.event === 'form_summary' ? FORM_SUMMARY_VARS
     : form.event === 'form_scorecard' ? FORM_SCORECARD_VARS
     : variableFields;
 
@@ -379,7 +446,13 @@ const TemplateModal = ({ editing, preset, activityOptions, channel = 'mail', var
             button_variables: urlButtons
               .map((b, i) => ({ index: b.index, field: (form.button_variables || [])[i] || '' }))
               .filter((b) => b.field) }
-        : { ...base, subject: form.subject.trim(), body_html: form.body_html });
+        // Saved unchanged from the built-in wording → stored empty, which means "send the
+        // built-in email": the row stays "Standard message" and later wording fixes in the code
+        // still reach it, instead of being frozen as a copy.
+        : (entry && form.subject.trim() === (entry.default_subject || '').trim()
+            && form.body_html === entry.default_body
+          ? { ...base, subject: '', body_html: '' }
+          : { ...base, subject: form.subject.trim(), body_html: form.body_html }));
     } catch (ex) {
       setErr(errMsg(ex, 'Failed to save template. Please try again.'));
       setSaving(false);
@@ -417,12 +490,25 @@ const TemplateModal = ({ editing, preset, activityOptions, channel = 'mail', var
               <Select value={form.activity} onChange={(v) => set('activity', v)} options={activityOptions} />
             </Field>
             <Field label="Side" required>
-              <Select value={form.side} onChange={(v) => set('side', v)} options={SIDE_OPTIONS} />
+              <Select value={form.side} onChange={(v) => set('side', v)} options={sideOptions}
+                disabled={sideOptions.length === 1} />
             </Field>
             <Field label="Event" required>
-              <Select value={form.event} onChange={(v) => set('event', v)} options={EVENT_OPTIONS} />
+              <Select value={form.event} onChange={changeEvent} options={eventOptions} />
             </Field>
           </div>
+
+          {entry && (
+            <div className="rounded-lg border border-[var(--border)] bg-[var(--input-bg)] px-3.5 py-2.5 text-[12px] leading-relaxed space-y-1">
+              <p><b>Sends when:</b> {entry.description}</p>
+              {entry.recipients_note && <p className="text-[var(--text-muted)]">{entry.recipients_note}</p>}
+              {!isWa && entry.warn_off && (
+                <p className="flex items-start gap-1.5" style={{ color: 'var(--accent-orange)' }}>
+                  <AlertTriangle size={13} className="mt-0.5 shrink-0" /> <span>If switched off: {entry.warn_off}</span>
+                </p>
+              )}
+            </div>
+          )}
 
           {!isWa && (
             <>
@@ -459,6 +545,11 @@ const TemplateModal = ({ editing, preset, activityOptions, channel = 'mail', var
                       ? <> Use <b style={{ color: 'var(--accent-indigo)' }}>{'{{Response_Table}}'}</b> for the full ratings grid (HOD/MD summary).</>
                       : <> Use <b style={{ color: 'var(--accent-indigo)' }}>{'{{Score_Table}}'}</b> and <b style={{ color: 'var(--accent-indigo)' }}>{'{{Average_Rating}}'}</b> for the employee's scorecard.</>}
                     &nbsp;Leave the body empty to use the built-in default layout.
+                  </p>
+                ) : !isLifecycle ? (
+                  <p className="text-[11.5px] text-[var(--text-muted)] mt-2 leading-relaxed">
+                    The text above is the built-in email that is sent today. Change it as you need, or
+                    leave the body empty to keep sending the built-in email.
                   </p>
                 ) : (
                   <p className="text-[11.5px] text-[var(--text-muted)] mt-2 leading-relaxed">
@@ -617,12 +708,114 @@ const TemplateModal = ({ editing, preset, activityOptions, channel = 'mail', var
 };
 
 /**
+ * What one (activity, side, event) email does right now, mirroring the server's resolution
+ * (tpms_notify_service.resolve_mail_template): the activity's own row decides; without one the
+ * "*" row decides; with neither the built-in email is sent.
+ */
+const emailState = (rows, scope, side, event) => {
+  const own = rows.find((r) => r.activity === scope && r.side === side && r.event === event) || null;
+  const inherited = scope !== '*'
+    ? rows.find((r) => r.activity === '*' && r.side === side && r.event === event) || null
+    : null;
+  const deciding = own || inherited;
+  const active = deciding ? deciding.active !== false : true;
+  const custom = !!(deciding && (deciding.body_html || '').trim());
+  let label;
+  let tone;
+  if (!active) { label = 'Off'; tone = 'muted'; }
+  else if (custom) { label = 'Custom message'; tone = 'green'; }
+  else { label = 'Standard message'; tone = 'indigo'; }
+  return { own, inherited, active, custom, label, tone, fromAll: !own && !!inherited };
+};
+
+/**
+ * Every TPMS email for one scope ("*" = all activities, or one activity), whether or not a
+ * template was ever saved — so an email that has only ever used its built-in wording (the
+ * escalations, for instance) is still listed, can be edited, and can be switched off.
+ */
+const EmailEventsOverview = ({ catalogue, rows, scope, admin, onToggle, onEdit, query = '', focusEvent = '' }) => {
+  const scopeText = scope === '*' ? 'all activities' : scope;
+  // Grouped, then narrowed by the search box: an email matches on its name, what triggers it,
+  // its group, its side, its technical name or the subject it sends.
+  const groups = [];
+  catalogue.forEach((e) => {
+    e.sides.forEach((side) => {
+      if (query.trim()) {
+        const st = emailState(rows, scope, side, e.event);
+        const subject = st.custom ? ((st.own || st.inherited).subject || e.default_subject) : e.default_subject;
+        const text = [e.label, e.description, e.group, e.event, sideLabel(e, side), subject].join(' • ');
+        if (!matchesQuery(text, query)) return;
+      }
+      let g = groups.find((x) => x.name === e.group);
+      if (!g) { g = { name: e.group, items: [] }; groups.push(g); }
+      g.items.push({ entry: e, side });
+    });
+  });
+
+  return (
+    <Section
+      title="Emails by event"
+      subtitle={`Every TPMS email for ${scopeText}. Switch any of them off, or edit the wording.`}
+      icon={ListChecks}>
+      {groups.length === 0 && (
+        <p className="px-5 py-10 text-center text-[12.5px] font-bold text-[var(--text-muted)]">
+          No TPMS email matches “{query.trim()}”.
+        </p>
+      )}
+      <div className="divide-y divide-[var(--border)]">
+        {groups.map((g) => (
+          <div key={g.name} className="py-1">
+            <p className="px-4 pt-3 pb-1.5 text-[10.5px] font-black uppercase tracking-widest text-[var(--text-muted)]">{g.name}</p>
+            {g.items.map(({ entry, side }) => {
+              const st = emailState(rows, scope, side, entry.event);
+              const deciding = st.own || st.inherited;
+              const subject = st.custom ? (deciding.subject || entry.default_subject) : entry.default_subject;
+              return (
+                <div key={`${entry.event}-${side}`} id={`tpms-email-${entry.event}-${side}`}
+                  className="flex flex-wrap items-center gap-3 px-4 py-3 hover:bg-[var(--table-hover)] transition-colors"
+                  style={{
+                    opacity: st.active ? 1 : 0.65,
+                    ...(focusEvent === entry.event
+                      ? { background: 'var(--accent-indigo-bg)', boxShadow: 'inset 3px 0 0 var(--accent-indigo)' } : {}),
+                  }}>
+                  <div className="min-w-0 flex-1 basis-[320px]">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[13px] font-extrabold">{entry.label}</span>
+                      <Pill label={sideLabel(entry, side)} tone={entry.recipients_note ? 'muted' : (SIDE_TONE[side] || 'muted')} />
+                      <Pill label={st.label} tone={st.tone} />
+                      {st.fromAll && <Pill label="From all-activities setting" tone="muted" />}
+                    </div>
+                    <p className="text-[11.5px] text-[var(--text-muted)] mt-1 leading-relaxed">
+                      <b>Sends when:</b> {entry.description}
+                    </p>
+                    <p className="text-[11.5px] text-[var(--text-muted)] mt-0.5 truncate font-mono" title={subject}>
+                      Subject: {subject}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button type="button" onClick={() => onEdit(entry, side, st)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11.5px] font-bold text-[var(--accent-indigo)] bg-[var(--accent-indigo-bg)] border border-[var(--accent-indigo-border)] hover:opacity-90 transition-opacity">
+                      <Pencil size={12} /> {st.own ? 'Edit' : 'Customise'}
+                    </button>
+                    <StatusToggle active={st.active} disabled={!admin} onRequest={() => onToggle(entry, side, st)} />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+    </Section>
+  );
+};
+
+/**
  * `embedded` — rendered inside Notification Templates, which supplies the page header, the
  * channel (`channel`: 'mail' | 'whatsapp') and the shared Meta template library, so this screen
  * shows only its own TPMS notifications. `createPreset` opens the Add form with that event
  * chosen; `onPresetUsed` lets the host clear it.
  */
-const MailTemplateAdmin = ({ embedded = false, channel: fixedChannel, createPreset, onPresetUsed }) => {
+const MailTemplateAdmin = ({ embedded = false, channel: fixedChannel, createPreset, onPresetUsed, focusEvent = '' }) => {
   const { user } = useAuth();
   const admin = isTpmsAdmin(user);
 
@@ -653,18 +846,33 @@ const MailTemplateAdmin = ({ embedded = false, channel: fixedChannel, createPres
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  // Every TPMS email (GET /tpms/mail-catalogue) and every saved email row, unfiltered — the
+  // overview needs both the activity's rows and the "*" rows to say what each email does.
+  const [catalogue, setCatalogue] = useState([]);
+  const [allMail, setAllMail] = useState([]);
+  // Narrows both the overview and the saved-templates table.
+  const [query, setQuery] = useState('');
 
   const isWhatsapp = channel === 'whatsapp';
   const channelLabel = isWhatsapp ? 'WhatsApp' : 'Email';
+  // The overview's scope: "All activities" and "*" both mean the all-activities setting.
+  const scope = filter || '*';
 
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      const fetcher = channel === 'whatsapp' ? getWhatsappTemplates : getMailTemplates;
-      const res = await fetcher(filter || undefined);
-      const list = res?.data?.templates;
-      setTemplates(Array.isArray(list) ? list : []);
+      if (channel === 'whatsapp') {
+        const res = await getWhatsappTemplates(filter || undefined);
+        const list = res?.data?.templates;
+        setTemplates(Array.isArray(list) ? list : []);
+      } else {
+        // All rows once; the table below is the same activity filter the server applied before.
+        const res = await getMailTemplates();
+        const list = Array.isArray(res?.data?.templates) ? res.data.templates : [];
+        setAllMail(list);
+        setTemplates(filter ? list.filter((t) => t.activity === filter) : list);
+      }
     } catch (e) {
       setError(errMsg(e, `Failed to load ${channel === 'whatsapp' ? 'WhatsApp' : 'mail'} notifications.`));
     } finally {
@@ -735,12 +943,25 @@ const MailTemplateAdmin = ({ embedded = false, channel: fixedChannel, createPres
     await loadLibrary();
   }, [loadLibrary]);
 
-  /** Apply the confirmed status change, then refresh so the row reflects the stored value. */
+  /** Apply the confirmed status change, then refresh so the row reflects the stored value.
+   *  An email with no row of its own at this scope gets one, carrying the wording it uses now
+   *  (the all-activities template, or empty = the built-in email), so switching it back on later
+   *  sends exactly what it sent before. */
   const applyStatusChange = useCallback(async () => {
     if (!confirmTarget) return;
     setStatusSaving(true);
     try {
-      await setTemplateStatus(channel, confirmTarget._id, confirmTarget.active === false);
+      if (confirmTarget.create) {
+        await upsertMailTemplate({
+          activity: confirmTarget.activity, side: confirmTarget.side, event: confirmTarget.event,
+          subject: confirmTarget.seed?.subject || '', body_html: confirmTarget.seed?.body_html || '',
+          active: confirmTarget.active === false,
+        });
+      } else {
+        await setTemplateStatus(channel, confirmTarget._id, confirmTarget.active === false);
+      }
+      setNotice(`"${confirmTarget.label || confirmTarget.event}" is ${confirmTarget.active === false ? 'on' : 'off'}`
+        + ` for ${confirmTarget.activity === '*' ? 'all activities' : confirmTarget.activity}.`);
       setConfirmTarget(null);
       await load();
     } catch (e) {
@@ -763,6 +984,49 @@ const MailTemplateAdmin = ({ embedded = false, channel: fixedChannel, createPres
 
   useEffect(() => { if (admin) load(); }, [admin, load]);
   useEffect(() => { if (admin) loadActivities(); }, [admin, loadActivities]);
+  useEffect(() => {
+    if (!admin) return;
+    getMailCatalogue()
+      .then(({ data }) => setCatalogue(Array.isArray(data?.events) ? data.events : []))
+      .catch(() => setCatalogue([]));
+  }, [admin]);
+
+  // Opened from a Notification Templates search result: bring that email into view.
+  useEffect(() => {
+    if (!focusEvent || isWhatsapp || !catalogue.length) return undefined;
+    const t = setTimeout(() => {
+      document.querySelector(`[id^="tpms-email-${focusEvent}-"]`)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 200);
+    return () => clearTimeout(t);
+  }, [focusEvent, isWhatsapp, catalogue.length]);
+
+  /** Overview ▸ toggle. */
+  const requestToggle = (entry, side, st) => setConfirmTarget({
+    _id: st.own?._id, create: !st.own, seed: st.inherited,
+    activity: scope, side, event: entry.event, active: st.active,
+    label: entry.label, sideText: sideLabel(entry, side), warn: entry.warn_off,
+  });
+
+  /** Overview ▸ Edit / Customise. With no row of its own here, the editor opens on the wording
+   *  this email uses now (the all-activities template, else the built-in email) and in its
+   *  current On/Off state, so saving it never silently changes what is sent. */
+  const requestEdit = (entry, side, st) => {
+    if (st.own) { openWiring(st.own); return; }
+    const seed = st.inherited && (st.inherited.body_html || '').trim()
+      ? { subject: st.inherited.subject || '', body_html: st.inherited.body_html } : {};
+    setPreset({ activity: scope, side, event: entry.event, active: st.active, ...seed });
+    setModalKind('wiring');
+    setEditing(null);
+    setModalOpen(true);
+  };
+
+  /** Table ▸ toggle, with the email's name and its switch-off warning. */
+  const requestRowToggle = (t) => {
+    const entry = entryFor(catalogue, t.event);
+    setConfirmTarget({ ...t, label: entry?.label, sideText: entry ? sideLabel(entry, t.side) : t.side,
+      warn: isWhatsapp ? '' : entry?.warn_off });
+  };
 
   // The library is WhatsApp-only. Refetched whenever the tab is opened or its status filter
   // changes, so a template approved a minute ago is selectable without a page reload.
@@ -781,10 +1045,17 @@ const MailTemplateAdmin = ({ embedded = false, channel: fixedChannel, createPres
   // Form activity dropdown: catch-all '*' first, then every activity.
   const formActivityOptions = useMemo(() => ['*', ...activities], [activities]);
 
-  const pTemplates = usePaged(templates || [], 10);
+  // The table, narrowed by the search box (activity, event name, side, subject / Meta template).
+  const shownTemplates = query.trim()
+    ? (templates || []).filter((t) => matchesQuery([
+      t.activity, t.event, entryFor(catalogue, t.event)?.label, t.side,
+      t.subject, t.meta_template_name, t.name,
+    ].join(' • '), query))
+    : (templates || []);
+  const pTemplates = usePaged(shownTemplates, 10);
   const pLibrary = usePaged(library || [], 10);
 
-  const openWiring = (row = null) => { setPreset(null); setModalKind('wiring'); setEditing(row); setModalOpen(true); };
+  function openWiring(row = null) { setPreset(null); setModalKind('wiring'); setEditing(row); setModalOpen(true); }
   const openLibrary = (row = null) => { setModalKind('library'); setEditing(row); setModalOpen(true); };
 
   const handleSubmit = async (payload) => {
@@ -841,7 +1112,11 @@ const MailTemplateAdmin = ({ embedded = false, channel: fixedChannel, createPres
               An activity without one uses the &quot;*&quot; (all activities) template.
             </p>
           </div>
-          <FilterSelect value={filter} onChange={setFilter} options={filterOptions} />
+          <div className="flex flex-wrap items-center gap-2">
+            <SearchBox value={query} onChange={setQuery} className="w-full sm:w-72"
+              placeholder={`Search TPMS ${isWhatsapp ? 'WhatsApp' : 'emails'}…`} />
+            <FilterSelect value={filter} onChange={setFilter} options={filterOptions} />
+          </div>
         </div>
       )}
 
@@ -989,10 +1264,16 @@ const MailTemplateAdmin = ({ embedded = false, channel: fixedChannel, createPres
         </Section>
       )}
 
+      {/* ── Every TPMS email for the chosen scope, saved template or not, each with its switch. ── */}
+      {!isWhatsapp && catalogue.length > 0 && (
+        <EmailEventsOverview catalogue={catalogue} rows={allMail} scope={scope} admin={admin}
+          onToggle={requestToggle} onEdit={requestEdit} query={query} focusEvent={focusEvent} />
+      )}
+
       {/* ── The notification wiring: which approved template fires for which activity × side ×
              event. ── */}
       <Section
-        title={isWhatsapp ? 'WhatsApp Notifications' : 'Mail Templates'}
+        title={isWhatsapp ? 'WhatsApp Notifications' : 'Saved Mail Templates'}
         subtitle={templates.length ? `${templates.length} notification${templates.length === 1 ? '' : 's'}` : 'Nothing yet'}
         icon={Filter}
         action={(
@@ -1001,14 +1282,16 @@ const MailTemplateAdmin = ({ embedded = false, channel: fixedChannel, createPres
             <Plus size={13} /> {isWhatsapp ? 'Add Notification' : 'Add Template'}
           </button>
         )}>
-        {templates.length === 0 ? (
+        {shownTemplates.length === 0 ? (
           <div className="flex flex-col items-center gap-3 px-5 py-12 text-center">
             <span className="w-11 h-11 rounded-2xl bg-[var(--accent-indigo-bg)] text-[var(--accent-indigo)] flex items-center justify-center">
               {isWhatsapp ? <MessageCircle size={20} /> : <Mail size={20} />}
             </span>
             <p className="text-[13px] font-bold text-[var(--text-main)]">No notifications found</p>
             <p className="text-[12px] text-[var(--text-muted)] max-w-md">
-              {filter
+              {query.trim()
+                ? `No saved template matches “${query.trim()}”.`
+                : filter
                 ? 'None match this filter.'
                 : isWhatsapp
                   ? 'Wire an approved template above to an activity, side and event to start sending.'
@@ -1036,14 +1319,14 @@ const MailTemplateAdmin = ({ embedded = false, channel: fixedChannel, createPres
                     style={{ opacity: isActive ? 1 : 0.6 }}>
                     <Td className="font-bold whitespace-nowrap">{t.activity || '*'}</Td>
                     <Td align="center"><Pill label={t.side || '—'} tone={SIDE_TONE[t.side] || 'muted'} /></Td>
-                    <Td align="center"><Pill label={t.event || '—'} tone="indigo" /></Td>
+                    <Td align="center"><Pill label={entryFor(catalogue, t.event)?.label || t.event || '—'} tone="indigo" /></Td>
                     <Td className="font-medium max-w-[360px] truncate" title={(channel === 'whatsapp' ? (t.meta_template_name || t.name) : t.subject) || ''}>{(channel === 'whatsapp' ? (t.meta_template_name || t.name) : t.subject) || '—'}</Td>
                     <Td align="center">
                       <div className="flex justify-center">
                         <StatusToggle
                           active={isActive}
                           disabled={!admin}
-                          onRequest={() => setConfirmTarget(t)}
+                          onRequest={() => requestRowToggle(t)}
                         />
                       </div>
                     </Td>
@@ -1076,13 +1359,14 @@ const MailTemplateAdmin = ({ embedded = false, channel: fixedChannel, createPres
           />
         ) : (
           <TemplateModal
-            key={editing?._id || (preset ? `new-${preset.event}` : 'new')}
+            key={editing?._id || (preset ? `new-${preset.activity || ''}-${preset.side || ''}-${preset.event}` : 'new')}
             editing={editing}
             preset={preset}
             activityOptions={formActivityOptions}
             channel={channel}
             variableFields={variableFields}
             approvedTemplates={approved}
+            catalogue={catalogue}
             onClose={() => { setModalOpen(false); setEditing(null); }}
             onSubmit={handleSubmit}
           />
@@ -1093,7 +1377,7 @@ const MailTemplateAdmin = ({ embedded = false, channel: fixedChannel, createPres
       <AnimatePresence>
         {confirmTarget && (
           <ConfirmStatusModal
-            key={confirmTarget._id}
+            key={confirmTarget._id || `${confirmTarget.activity}-${confirmTarget.side}-${confirmTarget.event}`}
             target={confirmTarget}
             channelLabel={channelLabel}
             busy={statusSaving}

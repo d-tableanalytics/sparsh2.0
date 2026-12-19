@@ -15,8 +15,14 @@ async def lifespan(app: FastAPI):
     # Startup logic
     try:
         await connect_to_mongo()
-        # Start the background scheduler
-        asyncio.create_task(start_reminder_scheduler())
+        # Anything that is NOT live (development guards) is announced loudly at startup.
+        # Production sets none of these, so it prints nothing.
+        from app.services import delivery_guard
+        for line in delivery_guard.startup_banner():
+            print(f"[DELIVERY GUARD] {line}")
+        # Start the background scheduler — unless RUN_SCHEDULERS=false (development machines).
+        if delivery_guard.schedulers_enabled():
+            asyncio.create_task(start_reminder_scheduler())
     except Exception as e:
         print(f"CRITICAL: Application started but background tasks failed: {e}")
     yield
